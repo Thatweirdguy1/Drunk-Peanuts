@@ -123,6 +123,11 @@ def run(owner, application, wait, folder, _warnings):
             if window.player is not None:
                 bridge.command('{"key":"speed","value":1.5}');assert window.speed.currentData()==1.5
                 wait(lambda:js('document.querySelector(`select[aria-label="Playback speed"]`).value')=='1.5')
+                js('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"h",bubbles:true,cancelable:true}))')
+                wait(lambda:window.speed.currentData()==2)
+                wait(lambda:js('document.querySelector(`select[aria-label="Playback speed"]`).value')=='2')
+                js('document.querySelector(`select[aria-label="Playback speed"]`).dispatchEvent(new KeyboardEvent("keydown",{key:"h",bubbles:true,cancelable:true}))')
+                application.processEvents();assert window.speed.currentData()==2,'Shortcuts must not override dropdown keys'
             original_controls=list(window.bottom_controls)
             with patch('desktop_workspaces.QSettings') as preferences:
                 bridge.command('{"key":"bottomControls","value":["speed","subtitles"]}')

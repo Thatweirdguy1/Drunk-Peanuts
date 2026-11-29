@@ -237,7 +237,7 @@ export default function PlayerControls({
           />
           <MediaButton
             icon={state.playing ? Pause : Play}
-            label={state.playing ? "Pause" : "Play"}
+              label={state.playing ? "Pause (Space)" : "Play (Space)"}
             primary
             disabled={state.ready === false}
             onClick={() => command("toggle")}
@@ -277,7 +277,7 @@ export default function PlayerControls({
             </span>
             <MediaButton
               icon={Settings2}
-              label="Playback options"
+              label="Playback options and keyboard shortcuts"
               onClick={() => command("options")}
             />
             <MediaButton
@@ -298,7 +298,7 @@ export default function PlayerControls({
           {!state.pip && (
             <MediaButton
               icon={Maximize}
-              label="Toggle fullscreen"
+              label="Toggle fullscreen (F / F11)"
               onClick={() => command("fullscreen")}
             />
           )}

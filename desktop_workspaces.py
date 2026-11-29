@@ -160,6 +160,7 @@ class WorkspaceBridge(QObject):
                              'saveList':w.save_playlist,'clear':w.clear_playlist,'mute':w.mute.click,
                              'pip':w.picture_in_picture,'fullscreen':w.fullscreen,'options':w.options_toggle.click,'loadSubtitles':w.load_subtitles,'hideControls':w.hide_controls}
                 if key in callbacks:callbacks[key]()
+                elif key == 'shortcut' and isinstance(value,str):w.playback_shortcut(value)
                 elif key == 'bottomControls' and isinstance(value,list) and len(value)<=3 and all(v in ('speed','audio','subtitles') for v in value):
                     w.bottom_controls=list(dict.fromkeys(value));QSettings().setValue('play/bottomControls',w.bottom_controls)
                 elif key in ('speed','audio','subtitles'):

@@ -213,7 +213,7 @@ class WatchIT(QMainWindow):
         self.advanced.show()
         options = QFormLayout()
         self.speed = QComboBox()
-        for rate in (0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4):
+        for rate in (step / 4 for step in range(1, 17)):
             self.speed.addItem(f"{rate:g}×", rate)
         self.speed.setCurrentIndex(3)
         self.speed.currentIndexChanged.connect(lambda: self.player.set_rate(self.speed.currentData()))
@@ -258,6 +258,9 @@ class WatchIT(QMainWindow):
         device_row.addWidget(refresh_devices)
         sync.addRow("Output device", device_row)
         advanced_layout.addLayout(sync)
+        shortcuts = QLabel('F / F11: fullscreen · C / A: aspect ratio · V: subtitles / off · B: audio track\nH / G: speed ±0.5× (0.25–4×) · ↑ / ↓: volume ±5% (0–200%)\n← / →: seek ±10 seconds · Space: play/pause · M: mute · Esc: exit view')
+        shortcuts.setWordWrap(True)
+        sync.addRow('Keyboard', shortcuts)
         self.volume_controls = QWidget()
         volume_row = QHBoxLayout(self.volume_controls)
         volume_row.setContentsMargins(0, 0, 0, 0)
@@ -326,12 +329,8 @@ class WatchIT(QMainWindow):
         self.pip_button.clicked.connect(self.picture_in_picture)
         row.insertWidget(row.count() - 1, self.pip_button)
         self.statusBar().showMessage("Open media files to play locally")
-        for keys, callback in (("Space", self.toggle), ("Ctrl+O", self.open_files),
-                               ("F", self.fullscreen), ("F11", self.fullscreen),
-                               ("Escape", self.escape_view), ("M", self.mute.click),
-                               ("Ctrl+Shift+P", self.picture_in_picture),
-                               ("Right", lambda: self._skip(10000)),
-                               ("Left", lambda: self._skip(-10000))):
+        for keys, callback in (("Ctrl+O", self.open_files),
+                               ("Ctrl+Shift+P", self.picture_in_picture)):
             action = QAction(self)
             action.setShortcut(QKeySequence(keys))
             action.triggered.connect(callback)
@@ -652,7 +651,34 @@ class WatchIT(QMainWindow):
 
     def keyPressEvent(self,event):
         self.controls_activity()
-        super().keyPressEvent(event)
+        if not event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier) and self.playback_shortcut(QKeySequence(event.key()).toString()):
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+    def playback_shortcut(self, key):
+        key = key.lower().replace('arrow', '')
+        self.controls_activity()
+        if key in ('f','f11'):self.fullscreen()
+        elif key == 'escape':self.escape_view()
+        elif self.player is None:return False
+        elif key in (' ','space'):self.toggle()
+        elif key == 'm':self.mute.click()
+        elif key in ('c','a','v','b'):
+            combo = self.aspect if key in ('c','a') else self.subtitles if key == 'v' else self.audio
+            choices = [i for i in range(combo.count()) if key != 'b' or combo.itemData(i) != -1]
+            if choices:
+                current = choices.index(combo.currentIndex()) if combo.currentIndex() in choices else -1
+                combo.setCurrentIndex(choices[(current + 1) % len(choices)])
+                self.statusBar().showMessage(f'{"Aspect" if key in ("c","a") else "Subtitles" if key == "v" else "Audio"}: {combo.currentText()}', 3000)
+        elif key in ('h','g'):
+            rate = max(.25, min(4, self.speed.currentData() + (.5 if key == 'h' else -.5)))
+            self.speed.setCurrentIndex(self.speed.findData(rate))
+            self.statusBar().showMessage(f'Speed: {rate:g}×', 3000)
+        elif key in ('up','down'):self.volume.setValue(self.volume.value() + (5 if key == 'up' else -5))
+        elif key in ('right','left'):self._skip(10000 if key == 'right' else -10000)
+        else:return False
+        return True
 
     def _fullscreen_controls(self):
         position = QCursor.pos()
@@ -664,8 +690,10 @@ class WatchIT(QMainWindow):
             self._show_controls(False)
 
     def _skip(self, delta):
-        if self.index >= 0 and self.player.is_seekable():
-            self.player.set_time(max(0, self.player.get_time() + delta))
+        if self.player is not None and self.index >= 0 and self.player.is_seekable():
+            target = max(0, self.player.get_time() + delta)
+            duration = self.player.get_length()
+            self.player.set_time(min(target, duration) if duration > 0 else target)
 
     def _seek(self):
         if self.player.is_seekable():

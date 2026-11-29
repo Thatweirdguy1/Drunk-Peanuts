@@ -15,6 +15,42 @@ from PySide6.QtCore import Qt, QSettings
 
 
 class WatchITTest(unittest.TestCase):
+    def test_playback_shortcuts_cycle_tracks_and_clamp_speed_volume_and_seek(self):
+        app=QApplication.instance() or QApplication([])
+        player=MagicMock();window=WatchIT(engine=(MagicMock(),MagicMock(),player));window.timer.stop()
+        try:
+            from PySide6.QtTest import QTest
+            QTest.keyClick(window,Qt.Key_H);self.assertEqual(window.speed.currentData(),1.5)
+            window.playback_shortcut('g');self.assertEqual(window.speed.currentData(),1)
+            window.speed.setCurrentIndex(window.speed.findData(1.25));window.playback_shortcut('H')
+            self.assertEqual(window.speed.currentData(),1.75);player.set_rate.assert_called_with(1.75)
+            for _ in range(10):window.playback_shortcut('h')
+            self.assertEqual(window.speed.currentData(),4)
+            for _ in range(10):window.playback_shortcut('g')
+            self.assertEqual(window.speed.currentData(),.25)
+            window.volume.setValue(198);window.playback_shortcut('ArrowUp');self.assertEqual(window.volume.value(),200)
+            window.volume.setValue(2);window.playback_shortcut('ArrowDown');self.assertEqual(window.volume.value(),0)
+            window.index=0;player.is_seekable.return_value=True;player.get_length.return_value=90000
+            player.get_time.return_value=5000;window.playback_shortcut('Left');player.set_time.assert_called_with(0)
+            player.get_time.return_value=85000;window.playback_shortcut('ArrowRight');player.set_time.assert_called_with(90000)
+            for key in ('c','a'):
+                start=window.aspect.currentIndex()
+                for _ in range(window.aspect.count()):window.playback_shortcut(key)
+                self.assertEqual(window.aspect.currentIndex(),start)
+            for combo in (window.subtitles,window.audio):
+                combo.addItem('Off',-1);combo.addItem('English',1);combo.addItem('Hindi',2);combo.setCurrentIndex(0)
+            for value in (1,2,-1):
+                window.playback_shortcut('v');self.assertEqual(window.subtitles.currentData(),value)
+                player.video_set_spu.assert_called_with(value)
+            for value in (1,2,1):
+                window.playback_shortcut('b');self.assertEqual(window.audio.currentData(),value)
+                player.audio_set_track.assert_called_with(value)
+            with patch.object(window,'fullscreen') as fullscreen:
+                for key in ('f','F11'):window.playback_shortcut(key)
+                self.assertEqual(fullscreen.call_count,2)
+            self.assertFalse(window.playback_shortcut('x'))
+        finally:window.close()
+
     def test_single_custom_control_survives_settings_reload(self):
         app=QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as folder:

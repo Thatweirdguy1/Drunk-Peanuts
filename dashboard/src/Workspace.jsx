@@ -291,7 +291,14 @@ export default function Workspace() {
   }, [bridge, state.pip, state.fullscreen, collapsed, rail, playlist]);
   useEffect(() => {
     if (!bridge || tool !== "play") return;
-    const activity = () => bridge.command(JSON.stringify({key:"activity"}));
+    const activity = (event) => {
+      bridge.command(JSON.stringify({key:"activity"}));
+      if (event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, select, textarea, [contenteditable="true"]')) return;
+      if (["f", "f11", "escape", " ", "m", "c", "a", "v", "b", "h", "g", "arrowup", "arrowdown", "arrowright", "arrowleft"].includes(event.key.toLowerCase())) {
+        event.preventDefault();
+        bridge.command(JSON.stringify({key:"shortcut",value:event.key}));
+      }
+    };
     document.addEventListener("keydown", activity);
     return () => document.removeEventListener("keydown", activity);
   }, [bridge]);

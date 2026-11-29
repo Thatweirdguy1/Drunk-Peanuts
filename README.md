@@ -1,10 +1,12 @@
 # Drunk Peanuts
 
-**Play 0.33.2:** the bottom bar auto-hides after **5 idle seconds**, including paused playback, fullscreen and PiP. **Hide bar** hides it immediately. Move the mouse inside the active player or press a key to reveal it. Focus and playback options no longer pin the bar. The video surface keeps its size, preserving the selected aspect ratio. Speed, audio and subtitles remain customizable through **Customize bar**.
+**Play 0.33.3:** the bottom bar auto-hides after **5 idle seconds**, including paused playback, fullscreen and PiP. **Hide bar** hides it immediately. Move the mouse inside the active player or press a key to reveal it. Focus and playback options no longer pin the bar. The video surface keeps its size, preserving the selected aspect ratio. Speed, audio and subtitles remain customizable through **Customize bar**.
+
+**Keyboard:** F/F11 fullscreen · C/A aspect ratios · V subtitles/Off · B audio tracks · H/G speed ±0.5× (0.25–4×) · ↑/↓ volume ±5% (0–200%) · ←/→ seek ±10 seconds · Space play/pause · M mute · Esc exit view · Ctrl+Shift+P Picture in Picture. Inputs and dropdowns retain their normal editing keys. The full reference is also in Playback options.
 
 | Play controls revealed | Fullscreen with controls hidden |
 | --- | --- |
-| ![Play controls with a synthetic aspect-ratio test](docs/play-controls-0331.png) | ![The same fullscreen frame after controls hide](docs/play-fullscreen-0331.png) |
+| ![Play controls with a synthetic aspect-ratio test](docs/play-controls-0333.png) | ![The same fullscreen frame after controls hide](docs/play-fullscreen-0333.png) |
 
 <p align="center"><img src="assets/logo.png" alt="Drunk Peanuts." width="480"></p>
 
@@ -56,7 +58,7 @@ Get the app from the [latest release](https://github.com/Thatweirdguy1/Drunk-Pea
 
 | Platform | Download | How to open |
 | --- | --- | --- |
-| **Windows x64 — installer** | [Drunk Peanuts Setup](https://github.com/Thatweirdguy1/Drunk-Peanuts/releases/latest/download/DrunkPeanuts-0.33.2-Setup.exe) | Run Setup, then use **Drunk Peanuts on your Desktop or Start menu**. Installs for your user, with an uninstaller and Office and media-file registration. |
+| **Windows x64 — installer** | [Drunk Peanuts Setup](https://github.com/Thatweirdguy1/Drunk-Peanuts/releases/latest/download/DrunkPeanuts-0.33.3-Setup.exe) | Run Setup, then use **Drunk Peanuts on your Desktop or Start menu**. Installs for your user, with an uninstaller and Office and media-file registration. |
 | Windows x64 — portable | [Portable ZIP](https://github.com/Thatweirdguy1/Drunk-Peanuts/releases/latest/download/DrunkPeanuts-Windows-x64.zip) | Extract the entire folder and open `LocalFileConverter.exe`. Keep the bundled files together. Use the installer for Desktop/Start menu integration. |
 | macOS — Apple Silicon | [Apple Silicon ZIP](https://github.com/Thatweirdguy1/Drunk-Peanuts/releases/latest/download/DrunkPeanuts-macOS-Apple-Silicon.zip) | Extract and open `DrunkPeanuts.app`. |
 | macOS — Intel | [Intel ZIP](https://github.com/Thatweirdguy1/Drunk-Peanuts/releases/latest/download/DrunkPeanuts-macOS-Intel.zip) | Extract and open `DrunkPeanuts.app`. |
