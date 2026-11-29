@@ -1,3 +1,7 @@
+# 0.33.2 — Five-second controls and manual hide
+
+Play now hides the bottom bar after five idle seconds, including paused playback, fullscreen and PiP. Focused controls and an open options panel no longer pin it. A visible Hide bar button hides controls immediately; mouse movement in the active player or keyboard input reveals them. Video geometry remains unchanged.
+
 # 0.33.1 — Play controls and fullscreen fix
 
 Play's React bottom bar now auto-hides after 15 seconds without activity during playback and in fullscreen. Mouse movement or keyboard input reveals it. Keyboard navigation and an open playback-options panel keep controls available. The bar overlays a fixed-size native video surface, avoiding aspect-ratio changes when controls appear or disappear. PiP retains its compact controls.

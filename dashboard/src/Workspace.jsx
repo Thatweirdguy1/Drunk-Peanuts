@@ -255,7 +255,6 @@ export default function Workspace() {
   const [commandsOpen, setCommandsOpen] = useState(false);
   const canvas = useRef(null);
   const playerOverlay = useRef(null);
-  const keyboardNavigation = useRef(false);
   useEffect(() => {
     if (!window.qt?.webChannelTransport) return;
     const script = document.createElement("script");
@@ -292,7 +291,7 @@ export default function Workspace() {
   }, [bridge, state.pip, state.fullscreen, collapsed, rail, playlist]);
   useEffect(() => {
     if (!bridge || tool !== "play") return;
-    const activity = (event) => {if (event.key === "Tab") keyboardNavigation.current = true;bridge.command(JSON.stringify({key:"activity"}));};
+    const activity = () => bridge.command(JSON.stringify({key:"activity"}));
     document.addEventListener("keydown", activity);
     return () => document.removeEventListener("keydown", activity);
   }, [bridge]);
@@ -499,11 +498,8 @@ export default function Workspace() {
             {!state.native && <PreviewCanvas />}
             {tool === "play" && (
               <div ref={playerOverlay} data-player-overlay
-                hidden={state.controlsVisible === false && !state.pip}
-                className="absolute inset-x-0 bottom-0"
-                onPointerDownCapture={() => {keyboardNavigation.current = false;command("controlsFocus", false);}}
-                onFocusCapture={() => command("controlsFocus", keyboardNavigation.current)}
-                onBlurCapture={(e) => {if (!e.currentTarget.contains(e.relatedTarget)) command("controlsFocus", false);}}>
+                hidden={state.controlsVisible === false}
+                className="absolute inset-x-0 bottom-0">
                 <PlayerControls state={state} command={command} playlist={playlist} onPlaylist={() => setPlaylist(!playlist)} />
               </div>
             )}

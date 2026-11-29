@@ -20,6 +20,7 @@ import {
   GripVertical,
   Settings2,
   SlidersHorizontal,
+  EyeOff,
 } from "lucide-react";
 
 export function MediaButton({
@@ -226,6 +227,9 @@ export default function PlayerControls({
       )}
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-1">
+          <button className="workspace-button" aria-label="Hide bar" title="Hide bar · move mouse or press a key to show" onClick={() => command("hideControls")}>
+            <EyeOff size={16} />{!state.pip && "Hide bar"}
+          </button>
           <MediaButton
             icon={SkipBack}
             label="Previous track"

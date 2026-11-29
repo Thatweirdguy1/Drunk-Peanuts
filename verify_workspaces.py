@@ -129,7 +129,7 @@ def run(owner, application, wait, folder, _warnings):
                 preferences.return_value.setValue.assert_called_with('play/bottomControls',['speed','subtitles'])
                 wait(lambda:not js('!!document.querySelector(`select[aria-label="Playback audio"]`)'))
                 bridge.command(json.dumps(dict(key='bottomControls',value=original_controls)))
-            window._show_controls(False);bridge.publish()
+            bridge.command('{"key":"hideControls"}')
             wait(lambda:js('document.querySelector("[data-player-overlay]").hidden'))
             wait(lambda:window.frontend_host.mask().isEmpty())
             assert window.frontend_host.geometry()==bounds and window.surface.size()==size,('Controls must not resize the video',bounds,window.frontend_host.geometry(),size,window.surface.size())

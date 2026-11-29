@@ -119,8 +119,7 @@ class WatchIT(QMainWindow):
         self._pip_state = None
         self._last_state = None
         self.controls_visible = True
-        self.controls_focused = False
-        self._controls_until = time.monotonic() + 15
+        self._controls_until = time.monotonic() + 5
         self._mouse_position = QCursor.pos()
         saved = QSettings().value('play/bottomControls', ['speed', 'audio', 'subtitles'], type=list)
         self.bottom_controls = [key for key in saved if key in ('speed','audio','subtitles')] if isinstance(saved,list) else ['speed','audio','subtitles']
@@ -643,18 +642,24 @@ class WatchIT(QMainWindow):
             widget.setVisible(visible)
 
     def controls_activity(self):
-        self._controls_until = time.monotonic() + 15
+        self._controls_until = time.monotonic() + 5
         self._show_controls(True)
 
+    def hide_controls(self):
+        self._mouse_position = QCursor.pos()
+        self._controls_until = 0
+        self._show_controls(False)
+
+    def keyPressEvent(self,event):
+        self.controls_activity()
+        super().keyPressEvent(event)
+
     def _fullscreen_controls(self):
-        if self._pip_state is not None or not (self.isFullScreen() or (getattr(self,'_react_shell',False) and self.player is not None and self.player.is_playing())):
-            self._show_controls(True)
-            return
         position = QCursor.pos()
         if position != self._mouse_position:
             self._mouse_position = position
-            self.controls_activity()
-        if self.controls_focused or self.options_scroll.isVisible():self.controls_activity()
+            if self.isActiveWindow() and self.rect().contains(self.mapFromGlobal(position)):
+                self.controls_activity()
         if time.monotonic() > self._controls_until:
             self._show_controls(False)
 
