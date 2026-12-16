@@ -15,6 +15,27 @@ from PySide6.QtCore import Qt, QSettings
 
 
 class WatchITTest(unittest.TestCase):
+    def test_external_subtitles_use_encoded_uri_and_zero_means_success(self):
+        app=QApplication.instance() or QApplication([])
+        player=MagicMock();vlc=MagicMock();window=WatchIT(engine=(vlc,MagicMock(),player));window.timer.stop();window.index=0
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                path=Path(folder)/'Hindi हिन्दी #1.srt';path.write_text('1\n00:00:00,000 --> 00:00:10,000\nLocal captions\n',encoding='utf-8')
+                with patch('watchit.QFileDialog.getOpenFileName',return_value=(str(path),'')),patch('watchit.QMessageBox.warning') as warning,patch('watchit.QTimer.singleShot') as refresh:
+                    player.add_slave.return_value=0
+                    window.load_subtitles()
+                    player.add_slave.assert_called_once_with(vlc.MediaSlaveType.subtitle,path.resolve().as_uri(),True)
+                    player.video_set_subtitle_file.assert_not_called();warning.assert_not_called()
+                    refresh.assert_called_once_with(300,window._tracks)
+                    player.video_get_spu_description.return_value=[(-1,b'Off'),(7,b'External captions')]
+                    player.video_get_spu.return_value=7
+                    player.event_manager().event_attach.call_args.args[1](None)
+                    app.processEvents()
+                    self.assertEqual(window.subtitles.currentData(),7)
+                    refresh.reset_mock();player.add_slave.return_value=-1
+                    window.load_subtitles();warning.assert_called_once();refresh.assert_not_called()
+        finally:window.close()
+
     def test_playback_shortcuts_cycle_tracks_and_clamp_speed_volume_and_seek(self):
         app=QApplication.instance() or QApplication([])
         player=MagicMock();window=WatchIT(engine=(MagicMock(),MagicMock(),player));window.timer.stop()

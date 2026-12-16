@@ -105,6 +105,8 @@ class VideoSurface(QWidget):
 
 
 class WatchIT(QMainWindow):
+    tracks_changed = Signal()
+
     def __init__(self, engine=None, deferred=False):
         super().__init__()
         self.setWindowTitle("Play · Drunk Peanuts")
@@ -127,6 +129,7 @@ class WatchIT(QMainWindow):
         self.scan_requests = []
         self.scan_generation = 0
         self._build()
+        self.tracks_changed.connect(self._tracks)
         self._theme()
         QApplication.instance().styleHints().colorSchemeChanged.connect(self._theme)
         self.timer = QTimer(self)
@@ -144,6 +147,7 @@ class WatchIT(QMainWindow):
 
     def set_engine(self, engine):
         self.vlc, self.instance, self.player = engine
+        self.player.event_manager().event_attach(self.vlc.EventType.MediaPlayerESAdded, lambda _: self.tracks_changed.emit())
         self.player.video_set_mouse_input(False)
         self.player.video_set_key_input(False)
         self._enable_playback(True)
@@ -757,9 +761,12 @@ class WatchIT(QMainWindow):
 
     def load_subtitles(self):
         name, _ = QFileDialog.getOpenFileName(self, "Load subtitles", "", "Subtitle files (*.srt *.ass *.ssa *.sub *.vtt *.txt);;All files (*)")
-        if name and self.index >= 0:
-            if not self.player.video_set_subtitle_file(name):
-                QMessageBox.warning(self, "Play", "VLC could not load this subtitle file.")
+        if name and self.index >= 0 and self.player is not None:
+            path = Path(name).resolve()
+            if not path.is_file() or self.player.add_slave(self.vlc.MediaSlaveType.subtitle, path.as_uri(), True) != 0:
+                QMessageBox.warning(self, "Play", "Could not attach subtitles. Check that the file is available and try a valid SRT, ASS or VTT file while a video is open.")
+                return
+            self.statusBar().showMessage(f"Loading subtitles: {path.name}", 3000)
             QTimer.singleShot(300, self._tracks)
 
     def _refresh(self):

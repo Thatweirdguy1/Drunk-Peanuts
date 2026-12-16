@@ -1,3 +1,7 @@
+# 0.33.4 — External subtitle loading
+
+Replaced VLC's deprecated subtitle-file method with the supported media-player slave API, using encoded local-file URIs. Correctly handles VLC's zero-on-success return code and updates the subtitle menu on track-added events, avoiding timing-dependent missing entries. Verified SRT, VTT, Unicode/reserved filename characters, loading while paused, and V-key subtitle/Off cycling with real playback. Unavailable files and rejected loads retain an actionable error.
+
 # 0.33.3 — Playback shortcuts, five-second controls and manual hide
 
 Play now supports F/F11 for fullscreen, C/A to cycle aspect ratios, V to cycle subtitles including Off, B to cycle audio tracks, H/G for ±0.5× speed (0.25–4×), ↑/↓ for ±5% volume (0–200%), and ←/→ for ±10 seconds. Space, M, Escape and Ctrl+Shift+P remain available. Shortcuts work over the video and React controls; focused inputs and dropdowns keep their standard keyboard behavior. Playback options includes the shortcut reference.
