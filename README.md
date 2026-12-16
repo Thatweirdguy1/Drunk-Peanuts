@@ -2,6 +2,8 @@
 
 **0.33.4 subtitle fix:** external captions use VLC's supported loading API. Local paths with spaces, Unicode or `#` are encoded correctly, and the subtitle menu updates when VLC adds the track. SRT and VTT loading, including paused playback and V-key cycling, were checked with real playback.
 
+![External captions rendered in the installed Play app using a synthetic verification clip](docs/play-subtitles-0334.png)
+
 **Play 0.33.4:** the bottom bar auto-hides after **5 idle seconds**, including paused playback, fullscreen and PiP. **Hide bar** hides it immediately. Move the mouse inside the active player or press a key to reveal it. Focus and playback options no longer pin the bar. The video surface keeps its size, preserving the selected aspect ratio. Speed, audio and subtitles remain customizable through **Customize bar**.
 
 **Keyboard:** F/F11 fullscreen · C/A aspect ratios · V subtitles/Off · B audio tracks · H/G speed ±0.5× (0.25–4×) · ↑/↓ volume ±5% (0–200%) · ←/→ seek ±10 seconds · Space play/pause · M mute · Esc exit view · Ctrl+Shift+P Picture in Picture. Inputs and dropdowns retain their normal editing keys. The full reference is also in Playback options.
