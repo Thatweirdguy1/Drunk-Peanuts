@@ -120,6 +120,8 @@ class WatchIT(QMainWindow):
         self._fullscreen_state = None
         self._pip_state = None
         self._last_state = None
+        self.playback_notice = ""
+        self.playback_notice_until = 0
         self.controls_visible = True
         self._controls_until = time.monotonic() + 5
         self._mouse_position = QCursor.pos()
@@ -654,15 +656,16 @@ class WatchIT(QMainWindow):
         self._show_controls(False)
 
     def keyPressEvent(self,event):
-        self.controls_activity()
         if not event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier) and self.playback_shortcut(QKeySequence(event.key()).toString()):
             event.accept()
         else:
+            self.controls_activity()
             super().keyPressEvent(event)
 
     def playback_shortcut(self, key):
         key = key.lower().replace('arrow', '')
-        self.controls_activity()
+        if key not in ('c','a','h','g','up','down'):
+            self.controls_activity()
         if key in ('f','f11'):self.fullscreen()
         elif key == 'escape':self.escape_view()
         elif self.player is None:return False
@@ -674,15 +677,24 @@ class WatchIT(QMainWindow):
             if choices:
                 current = choices.index(combo.currentIndex()) if combo.currentIndex() in choices else -1
                 combo.setCurrentIndex(choices[(current + 1) % len(choices)])
-                self.statusBar().showMessage(f'{"Aspect" if key in ("c","a") else "Subtitles" if key == "v" else "Audio"}: {combo.currentText()}', 3000)
+                if key in ("c", "a"):
+                    self.show_playback_notice(f"Aspect ratio {combo.currentText()}")
+                else:
+                    self.statusBar().showMessage(f'{"Subtitles" if key == "v" else "Audio"}: {combo.currentText()}', 3000)
         elif key in ('h','g'):
             rate = max(.25, min(4, self.speed.currentData() + (.5 if key == 'h' else -.5)))
             self.speed.setCurrentIndex(self.speed.findData(rate))
-            self.statusBar().showMessage(f'Speed: {rate:g}×', 3000)
-        elif key in ('up','down'):self.volume.setValue(self.volume.value() + (5 if key == 'up' else -5))
+            self.show_playback_notice(f'Speed {rate:g}×')
+        elif key in ('up','down'):
+            self.volume.setValue(self.volume.value() + (5 if key == 'up' else -5))
+            self.show_playback_notice(f'Volume {self.volume.value()}%')
         elif key in ('right','left'):self._skip(10000 if key == 'right' else -10000)
         else:return False
         return True
+
+    def show_playback_notice(self, message):
+        self.playback_notice = message
+        self.playback_notice_until = time.monotonic() + 1.8
 
     def _fullscreen_controls(self):
         position = QCursor.pos()

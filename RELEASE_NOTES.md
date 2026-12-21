@@ -1,3 +1,7 @@
+# 0.33.5 — Playback notifications
+
+Volume, speed and aspect-ratio keyboard shortcuts display a compact top-right notification for about two seconds without revealing the transport bar.
+
 # 0.33.4 — External subtitle loading
 
 Replaced VLC's deprecated subtitle-file method with the supported media-player slave API, using encoded local-file URIs. Correctly handles VLC's zero-on-success return code and updates the subtitle menu on track-added events, avoiding timing-dependent missing entries. Verified SRT, VTT, Unicode/reserved filename characters, loading while paused, and V-key subtitle/Off cycling with real playback. Unavailable files and rejected loads retain an actionable error.

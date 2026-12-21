@@ -1,6 +1,7 @@
 """React workspace chrome around the existing, lossless native editing engines."""
 import json
 import math
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRect, Qt, QTimer, QUrl, Signal, Slot, QSettings
@@ -81,6 +82,7 @@ class WorkspaceBridge(QObject):
                          fullscreen=w.isFullScreen(), ready=player is not None)
             def choices(combo):return [dict(id=combo.itemData(i),label=combo.itemText(i)) for i in range(combo.count())]
             state.update(controlsVisible=w.controls_visible,bottomControls=w.bottom_controls,
+                         playbackNotice=w.playback_notice if time.monotonic() < w.playback_notice_until else "",
                          speed=w.speed.currentData(),speeds=choices(w.speed),audio=w.audio.currentData(),audioTracks=choices(w.audio),
                          subtitles=w.subtitles.currentData(),subtitleTracks=choices(w.subtitles))
         return state
@@ -154,7 +156,8 @@ class WorkspaceBridge(QObject):
                     w.canvas.color=QColor(value);w.canvas.eraser=False
                 elif key == 'pen':w.canvas.eraser=False
             elif self.tool == 'play':
-                w.controls_activity()
+                if key != "shortcut":
+                    w.controls_activity()
                 callbacks = {'toggle':w.toggle,'previous':w.previous,'next':w.next,'stop':w.stop,
                              'open':w.open_files,'add':w.enqueue_files,'folder':w.add_folder,'openList':w.open_playlist,
                              'saveList':w.save_playlist,'clear':w.clear_playlist,'mute':w.mute.click,
@@ -194,14 +197,19 @@ class WorkspaceBridge(QObject):
     def canvas(self, payload):
         try:
             values = json.loads(payload)
-            if len(values) not in (4,5) or not all(isinstance(v,(float,int)) and math.isfinite(v) for v in values):return
+            if len(values) not in (4,5,9) or not all(isinstance(v,(float,int)) and math.isfinite(v) for v in values):return
             x,y,width,height = map(round,values[:4])
             bounds=QRect(x,y,max(0,width),max(0,height)).intersected(self.view.rect())
             self.host.setGeometry(bounds.translated(self.view.pos()))
             # Cut a window for the web controls without resizing the VLC surface.
-            cutout=max(0,min(bounds.height(),round(values[4]))) if len(values)==5 and self.tool=='play' else 0
-            if cutout:self.host.setMask(QRegion(self.host.rect()).subtracted(QRegion(0,bounds.height()-cutout,bounds.width(),cutout)))
-            else:self.host.clearMask()
+            cutout=max(0,min(bounds.height(),round(values[4]))) if len(values)>=5 and self.tool=='play' else 0
+            region = QRegion(self.host.rect())
+            if cutout:
+                region = region.subtracted(QRegion(0,bounds.height()-cutout,bounds.width(),cutout))
+            if self.tool == "play" and len(values) == 9:
+                region = region.subtracted(QRegion(QRect(*map(round, values[5:9]))))
+            if region == QRegion(self.host.rect()):self.host.clearMask()
+            else:self.host.setMask(region)
             self.host.setVisible(bounds.width()>0 and bounds.height()>0)
             self.host.raise_()
         except (ValueError,TypeError):return

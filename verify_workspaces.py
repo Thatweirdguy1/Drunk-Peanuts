@@ -138,6 +138,13 @@ def run(owner, application, wait, folder, _warnings):
             wait(lambda:js('document.querySelector("[data-player-overlay]").hidden'))
             wait(lambda:window.frontend_host.mask().isEmpty())
             assert window.frontend_host.geometry()==bounds and window.surface.size()==size,('Controls must not resize the video',bounds,window.frontend_host.geometry(),size,window.surface.size())
+            if window.player is not None:
+                js('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true,cancelable:true}))')
+                wait(lambda:bridge.state()['playbackNotice']=='Volume 195%')
+                wait(lambda:js('document.querySelector("[role=status]").textContent')=='Volume 195%')
+                assert not window.controls_visible
+                assert window.frontend_host.geometry()==bounds and window.surface.size()==size
+                wait(lambda:window.frontend_host.mask().isEmpty())
             window.controls_activity();bridge.publish()
             wait(lambda:not js('document.querySelector("[data-player-overlay]").hidden'))
             wait(lambda:not window.frontend_host.mask().isEmpty())

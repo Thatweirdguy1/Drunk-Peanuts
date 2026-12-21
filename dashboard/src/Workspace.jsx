@@ -255,6 +255,7 @@ export default function Workspace() {
   const [commandsOpen, setCommandsOpen] = useState(false);
   const canvas = useRef(null);
   const playerOverlay = useRef(null);
+  const playbackNotice = useRef(null);
   useEffect(() => {
     if (!window.qt?.webChannelTransport) return;
     const script = document.createElement("script");
@@ -277,11 +278,13 @@ export default function Workspace() {
     if (!bridge || !canvas.current) return;
     const update = () => {
       const r = canvas.current.getBoundingClientRect();
-      bridge.canvas(JSON.stringify([r.x, r.y, r.width, r.height, playerOverlay.current?.getBoundingClientRect().height || 0]));
+      const notice = playbackNotice.current?.getBoundingClientRect();
+      bridge.canvas(JSON.stringify([r.x, r.y, r.width, r.height, playerOverlay.current?.getBoundingClientRect().height || 0, ...(notice && notice.width ? [notice.x-r.x, notice.y-r.y, notice.width, notice.height] : [])]));
     };
     const observer = new ResizeObserver(update);
     observer.observe(canvas.current);
     if (playerOverlay.current) observer.observe(playerOverlay.current);
+    if (playbackNotice.current) observer.observe(playbackNotice.current);
     window.addEventListener("resize", update);
     update();
     return () => {
@@ -292,12 +295,14 @@ export default function Workspace() {
   useEffect(() => {
     if (!bridge || tool !== "play") return;
     const activity = (event) => {
-      bridge.command(JSON.stringify({key:"activity"}));
-      if (event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, select, textarea, [contenteditable="true"]')) return;
+      if (event.ctrlKey || event.altKey || event.metaKey || event.target.closest('input, select, textarea, [contenteditable="true"]')) {
+        bridge.command(JSON.stringify({key:"activity"}));
+        return;
+      }
       if (["f", "f11", "escape", " ", "m", "c", "a", "v", "b", "h", "g", "arrowup", "arrowdown", "arrowright", "arrowleft"].includes(event.key.toLowerCase())) {
         event.preventDefault();
         bridge.command(JSON.stringify({key:"shortcut",value:event.key}));
-      }
+      } else bridge.command(JSON.stringify({key:"activity"}));
     };
     document.addEventListener("keydown", activity);
     return () => document.removeEventListener("keydown", activity);
@@ -503,6 +508,7 @@ export default function Workspace() {
             className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-[#15151c]"
           >
             {!state.native && <PreviewCanvas />}
+            {tool === "play" && <div ref={playbackNotice} hidden={!state.playbackNotice} role="status" className="pointer-events-none absolute right-3 top-3 rounded bg-black/75 px-3 py-2 text-lg font-medium text-white">{state.playbackNotice}</div>}
             {tool === "play" && (
               <div ref={playerOverlay} data-player-overlay
                 hidden={state.controlsVisible === false}
