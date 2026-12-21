@@ -1,3 +1,7 @@
+# 0.33.6 — Compact Play controls
+
+Compact icon menus for speed, audio and subtitles; cursor hides on mouse inactivity and returns with pointer movement. Includes top-right playback shortcut notifications.
+
 # 0.33.5 — Playback notifications
 
 Volume, speed and aspect-ratio keyboard shortcuts display a compact top-right notification for about two seconds without revealing the transport bar.

@@ -508,7 +508,7 @@ export default function Workspace() {
             className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-[#15151c]"
           >
             {!state.native && <PreviewCanvas />}
-            {tool === "play" && <div ref={playbackNotice} hidden={!state.playbackNotice} role="status" className="pointer-events-none absolute right-3 top-3 rounded bg-black/75 px-3 py-2 text-lg font-medium text-white">{state.playbackNotice}</div>}
+            {tool === "play" && <div ref={playbackNotice} data-playback-notice hidden={!state.playbackNotice} role="status" className="pointer-events-none absolute right-3 top-3 rounded bg-black/75 px-3 py-2 text-lg font-medium text-white">{state.playbackNotice}</div>}
             {tool === "play" && (
               <div ref={playerOverlay} data-player-overlay
                 hidden={state.controlsVisible === false}

@@ -72,6 +72,20 @@ class WatchITTest(unittest.TestCase):
             self.assertFalse(window.playback_shortcut('x'))
         finally:window.close()
 
+    def test_adjustment_shortcuts_keep_controls_hidden(self):
+        app = QApplication.instance() or QApplication([])
+        window = WatchIT(engine=(MagicMock(), MagicMock(), MagicMock()))
+        window.timer.stop()
+        try:
+            window.hide_controls()
+            for key, expected in [('Up', 'Volume 105%'), ('H', 'Speed 1.5×'), ('A', 'Aspect ratio 16:9')]:
+                window.playback_shortcut(key)
+                self.assertEqual(window.playback_notice, expected)
+                self.assertFalse(window.controls_visible)
+                self.assertEqual(window._cursor_until, 0)
+        finally:
+            window.close()
+
     def test_single_custom_control_survives_settings_reload(self):
         app=QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as folder:

@@ -125,6 +125,7 @@ class WatchIT(QMainWindow):
         self.controls_visible = True
         self._controls_until = time.monotonic() + 5
         self._mouse_position = QCursor.pos()
+        self._cursor_until = time.monotonic() + 5
         saved = QSettings().value('play/bottomControls', ['speed', 'audio', 'subtitles'], type=list)
         self.bottom_controls = [key for key in saved if key in ('speed','audio','subtitles')] if isinstance(saved,list) else ['speed','audio','subtitles']
         self.scanner = None
@@ -653,6 +654,8 @@ class WatchIT(QMainWindow):
     def hide_controls(self):
         self._mouse_position = QCursor.pos()
         self._controls_until = 0
+        self._cursor_until = 0
+        self.playback_notice_until = 0
         self._show_controls(False)
 
     def keyPressEvent(self,event):
@@ -701,7 +704,14 @@ class WatchIT(QMainWindow):
         if position != self._mouse_position:
             self._mouse_position = position
             if self.isActiveWindow() and self.rect().contains(self.mapFromGlobal(position)):
+                self._cursor_until = time.monotonic() + 5
                 self.controls_activity()
+        hidden = self.isActiveWindow() and time.monotonic() > self._cursor_until
+        cursor = Qt.BlankCursor if hidden else Qt.ArrowCursor
+        if self.surface.cursor().shape() != cursor:
+            self.surface.setCursor(cursor)
+        if hasattr(self, "frontend") and self.frontend.cursor().shape() != cursor:
+            self.frontend.setCursor(cursor)
         if time.monotonic() > self._controls_until:
             self._show_controls(False)
 

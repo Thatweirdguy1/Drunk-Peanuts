@@ -122,17 +122,17 @@ def run(owner, application, wait, folder, _warnings):
             size=window.surface.size();bounds=window.frontend_host.geometry()
             if window.player is not None:
                 bridge.command('{"key":"speed","value":1.5}');assert window.speed.currentData()==1.5
-                wait(lambda:js('document.querySelector(`select[aria-label="Playback speed"]`).value')=='1.5')
+                wait(lambda:js('document.querySelector(`button[aria-label^="Speed ·"]`).getAttribute("aria-label")')=='Speed · 1.5×')
                 js('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"h",bubbles:true,cancelable:true}))')
                 wait(lambda:window.speed.currentData()==2)
-                wait(lambda:js('document.querySelector(`select[aria-label="Playback speed"]`).value')=='2')
-                js('document.querySelector(`select[aria-label="Playback speed"]`).dispatchEvent(new KeyboardEvent("keydown",{key:"h",bubbles:true,cancelable:true}))')
+                wait(lambda:js('document.querySelector(`button[aria-label^="Speed ·"]`).getAttribute("aria-label")')=='Speed · 2×')
+                js('document.querySelector(`input[aria-label="Volume up to 200 percent"]`).dispatchEvent(new KeyboardEvent("keydown",{key:"h",bubbles:true,cancelable:true}))')
                 application.processEvents();assert window.speed.currentData()==2,'Shortcuts must not override dropdown keys'
             original_controls=list(window.bottom_controls)
             with patch('desktop_workspaces.QSettings') as preferences:
                 bridge.command('{"key":"bottomControls","value":["speed","subtitles"]}')
                 preferences.return_value.setValue.assert_called_with('play/bottomControls',['speed','subtitles'])
-                wait(lambda:not js('!!document.querySelector(`select[aria-label="Playback audio"]`)'))
+                wait(lambda:not js('!!document.querySelector(`button[aria-label^="Audio"]`)'))
                 bridge.command(json.dumps(dict(key='bottomControls',value=original_controls)))
             bridge.command('{"key":"hideControls"}')
             wait(lambda:js('document.querySelector("[data-player-overlay]").hidden'))
@@ -141,7 +141,7 @@ def run(owner, application, wait, folder, _warnings):
             if window.player is not None:
                 js('document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true,cancelable:true}))')
                 wait(lambda:bridge.state()['playbackNotice']=='Volume 195%')
-                wait(lambda:js('document.querySelector("[role=status]").textContent')=='Volume 195%')
+                wait(lambda:js('document.querySelector("[data-playback-notice]").textContent')=='Volume 195%')
                 assert not window.controls_visible
                 assert window.frontend_host.geometry()==bounds and window.surface.size()==size
                 wait(lambda:window.frontend_host.mask().isEmpty())
