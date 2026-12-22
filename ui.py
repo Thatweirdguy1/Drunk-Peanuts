@@ -2,7 +2,7 @@
 
 from weakref import ref
 
-from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, QObject, QEvent, QPropertyAnimation, QEasingCurve
+from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, QObject, QEvent, QPropertyAnimation, QEasingCurve, QSettings
 from PySide6.QtGui import QAction, QIcon, QPainter, QPixmap, QCursor
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QAbstractButton, QPushButton, QToolButton, QComboBox, QTabBar, QFrame, QGraphicsOpacityEffect, QStyle
@@ -158,7 +158,7 @@ PATHS = {
 }
 
 NAMES = {
-    "Writing mode": "settings", "Scene cards": "map", "Characters": "find", "Revisions": "save", "Project JSON": "import", "Production breakdown": "export",
+    "Writing mode": "settings", "Scene cards": "map", "Characters": "find", "Revisions": "save", "Project JSON": "import", "Production breakdown": "export", "Storyboard": "map",
     "New": "new", "Open": "open", "Save": "save", "Save as": "save-as", "PDF": "export", "PNG": "export", "Export": "export",
     "Undo": "undo", "Redo": "redo", "Cut": "cut", "Copy": "copy", "Paste": "paste", "Bold": "bold", "Italic": "italic", "Underline": "underline", "B": "bold", "I": "italic", "U": "underline", "Bullets": "bullets",
     "Align left": "left", "Align center": "center", "Align right": "right", "Add row": "row", "Add column": "column", "Calculate selected": "calculate", "Add slide": "slide", "Delete slide": "delete", "Pen color": "color", "Eraser": "eraser", "Clear": "delete",
@@ -172,7 +172,10 @@ def palette():
     if not hasattr(app, '_hover_feedback'):
         app._hover_feedback = HoverFeedback(app)
         app.installEventFilter(app._hover_feedback)
-    return dict(bg="#0b0b0b", card="#181818", ink="#f2f2ed", muted="#aaa99f", border="#3c3c3c", accent="#ffdd22", hover="#292929")
+    base = dict(bg="#0b0b0b", card="#181818", ink="#f2f2ed", muted="#aaa99f", border="#3c3c3c", accent="#ffdd22", hover="#292929")
+    themes = {'Graphite':dict(bg='#13171b', card='#21272d', border='#465360', hover='#303d48', accent='#91c9ec'), 'Forest':dict(bg='#111b18',card='#1e3028',border='#41594b',hover='#2d4538',accent='#aad991')}
+    base.update(themes.get(QSettings().value('suite/theme','Original'),{}))
+    return base
 
 
 def icon(name, color):

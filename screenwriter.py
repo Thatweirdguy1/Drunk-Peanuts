@@ -10,15 +10,16 @@ import difflib
 import html
 import io
 import csv
+import uuid
 from collections import Counter
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QTimer, QSize, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QSyntaxHighlighter, QTextCharFormat, QTextCursor
+from PySide6.QtCore import QSettings, Qt, QTimer, QSize, Signal, QStringListModel
+from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QTextFormat, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
-    QPushButton, QSplitter, QTextBrowser, QVBoxLayout, QWidget, QToolBar, QAbstractItemView,
+    QPushButton, QSplitter, QTextBrowser, QVBoxLayout, QWidget, QToolBar, QAbstractItemView, QCompleter, QTextEdit,
 )
 
 from screenplay import SCENE, TITLE_KEYS, export_script, from_fdx, merge_fdx, parse_fountain, to_html, to_pdf
@@ -64,6 +65,10 @@ class ScriptEditor(QPlainTextEdit):
         super().insertFromMimeData(source)
 
     def keyPressEvent(self, event):
+        completer = getattr(self, 'completer', None)
+        if completer is not None and completer.popup().isVisible() and event.key() in (Qt.Key_Enter, Qt.Key_Return, Qt.Key_Escape, Qt.Key_Tab, Qt.Key_Backtab):
+            event.ignore()
+            return
         if self.forward_only:
             cursor = self.textCursor()
             if (cursor.selectionStart() < len(self.locked_prefix) or
@@ -91,8 +96,9 @@ class ScreenwriterWindow(QMainWindow):
         self.original_fdx: bytes | None = None
         self.imported_fountain: str | None = None
         self.settings = QSettings("Local File Converter", "Screenwriter")
-        self.autosave = Path.home() / ".local-file-converter" / "screenwriter-autosave.fountain"
-        self.autosave.parent.mkdir(parents=True, exist_ok=True)
+        drafts = Path.home() / '.local-file-converter'
+        drafts.mkdir(parents=True, exist_ok=True)
+        self.autosave = drafts / f'screenwriter-autosave-{uuid.uuid4().hex}.fountain'
         self.deadline = 0.0
         self._building = False
         self._autosave_ok = False
@@ -116,10 +122,15 @@ class ScreenwriterWindow(QMainWindow):
         self.clock.start(1000)
         self._new_text()
         self.autosave_timer.stop()
-        if self.autosave.exists() and self.autosave.stat().st_size:
+        candidates = sorted(drafts.glob('screenwriter-autosave*.fountain'),key=lambda path:path.stat().st_mtime,reverse=True)
+        existing = next((path for path in candidates if path.stat().st_size),None)
+        if existing is not None:
             if QMessageBox.question(self, "Recover script", "Recover the last locally autosaved draft?") == QMessageBox.Yes:
-                self.editor.setPlainText(self.autosave.read_text(encoding="utf-8"))
+                self.editor.setPlainText(existing.read_text(encoding="utf-8"))
                 self.editor.document().setModified(True)
+                self._atomic_write(self.autosave,self.editor.toPlainText())
+                self._backup(self.editor.toPlainText())
+                existing.unlink(missing_ok=True)
         deadline = float(self.settings.value("forward_deadline", 0))
         if deadline > time.time():
             self.deadline = deadline
@@ -146,7 +157,7 @@ class ScreenwriterWindow(QMainWindow):
                                 ("Find", self._find), ("Beat map", self._beat_map),
                                 ("Writing mode", self._writing_mode), ("Scene cards", self._scene_cards),
                                 ("Characters", self._characters), ("Revisions", self._revisions),
-                                ("Project JSON", self._project_json), ("Production breakdown", self._breakdown)):
+                                ("Project JSON", self._project_json), ("Production breakdown", self._breakdown), ("Storyboard", self._storyboard)):
             item = icon_action(toolbar, label, callback)
             item.setShortcut(QKeySequence())  # Existing writing shortcuts below own these keys.
         self.forward = QPushButton("Forward writing")
@@ -180,6 +191,7 @@ class ScreenwriterWindow(QMainWindow):
         self.editor = ScriptEditor()
         self.editor.completion_requested.connect(self._completion)
         self.editor.entered.connect(self._enter_element)
+        self.editor.textChanged.connect(self._suggest_completion)
         self.editor.setFont(QFont("Courier New", 12))
         self.editor.setTabStopDistance(32)
         self.editor.textChanged.connect(self._changed)
@@ -304,7 +316,14 @@ class ScreenwriterWindow(QMainWindow):
                   "Plain text": ".txt", "HTML": ".html", "Markdown": ".md"}
         target = Path(filename).with_suffix(next(value for key, value in suffix.items() if selected.startswith(key)))
         try:
-            if target.suffix.lower() == ".fdx" and self.original_fdx is not None:
+            if self.mode != 'Screenplay' and target.suffix.lower() == '.pdf':
+                if target.exists(): raise FileExistsError(f'Output already exists: {target.name}')
+                to_pdf(self.editor.toPlainText(), target, mode=self.mode)
+            elif self.mode == 'General' and target.suffix.lower() in ('.txt','.html'):
+                if target.exists(): raise FileExistsError(f'Output already exists: {target.name}')
+                content = self.editor.toPlainText()
+                self._atomic_write(target, content if target.suffix.lower()=='.txt' else '<html><meta charset="utf-8"><pre style="white-space:pre-wrap">'+html.escape(content)+'</pre></html>')
+            elif target.suffix.lower() == ".fdx" and self.original_fdx is not None:
                 if target.exists():
                     raise FileExistsError(f"Output already exists: {target.name}")
                 current = self.editor.toPlainText()
@@ -388,7 +407,10 @@ class ScreenwriterWindow(QMainWindow):
 
     def _line(self) -> tuple[QTextCursor, str]:
         cursor = self.editor.textCursor()
-        cursor.select(QTextCursor.LineUnderCursor)
+        cursor.select(QTextCursor.BlockUnderCursor)
+        block = self.editor.textCursor().block()
+        cursor.setPosition(block.position())
+        cursor.setPosition(block.position()+block.length()-1,QTextCursor.KeepAnchor)
         return cursor, cursor.selectedText()
 
     def _apply_element(self, index: int):
@@ -460,6 +482,36 @@ class ScreenwriterWindow(QMainWindow):
             value, ok = QInputDialog.getItem(self, 'Autocomplete', 'Choose suggestion', choices, 0, False)
             if ok and not self.editor.forward_only:
                 cursor.insertText(value if scene else '@' + value)
+
+    def _suggest_completion(self):
+        if self.editor.forward_only or self.mode == 'General' or not self.editor.isVisible() or not self.editor.hasFocus(): return
+        cursor, line = self._line()
+        prefix = line.strip()
+        if not prefix.startswith('@') and not SCENE.match(prefix):
+            if hasattr(self.editor,'completer'): self.editor.completer.popup().hide()
+            return
+        kind = 'character' if prefix.startswith('@') else 'scene'
+        prefix = prefix.lstrip('@')
+        if not prefix: return
+        _, elements = parse_fountain(self.editor.toPlainText()[:150000])
+        choices = [name for name, _ in Counter(e.text for e in elements if e.kind == kind and e.line != cursor.blockNumber()).most_common() if name.casefold().startswith(prefix.casefold())]
+        if choices:
+            if not hasattr(self.editor,'completer'):
+                completer = QCompleter(self.editor)
+                completer.setWidget(self.editor); completer.setCaseSensitivity(Qt.CaseInsensitive)
+                completer.setModel(QStringListModel(completer)); completer.activated[str].connect(self._accept_completion)
+                self.editor.completer = completer
+            self.editor.completer.model().setStringList(choices)
+            self.editor.completer.setCompletionPrefix(prefix)
+            rect = self.editor.cursorRect(); rect.setWidth(280)
+            self.editor.completer.complete(rect)
+        elif hasattr(self.editor,'completer'):
+            self.editor.completer.popup().hide()
+
+    def _accept_completion(self, name):
+        cursor, line = self._line()
+        cursor.insertText('@' + name if line.lstrip().startswith('@') else name)
+        self.editor.setTextCursor(cursor)
 
     def _enter_element(self, previous):
         if self.mode == 'General' or self.editor.forward_only: return
@@ -605,6 +657,33 @@ class ScreenwriterWindow(QMainWindow):
                 self._atomic_write(Path(filename), output.getvalue())
             else: self._atomic_write(Path(filename), '\n'.join(rows))
 
+    def _storyboard(self):
+        if self.editor.forward_only: return
+        _, elements = parse_fountain(self.editor.toPlainText())
+        scenes = [e for e in elements if e.kind == 'scene']
+        if not scenes: return
+        dialog = QDialog(self); dialog.setWindowTitle('Storyboard and shot planning'); dialog.resize(620, 520)
+        layout = QVBoxLayout(dialog); selector = QComboBox(); selector.addItems([e.text for e in scenes]); layout.addWidget(selector)
+        prior = QListWidget(); layout.addWidget(prior)
+        image = QLabel('Choose a local image for a storyboard panel'); image.setAlignment(Qt.AlignCenter); image.setMinimumHeight(150); layout.addWidget(image)
+        direction = QLineEdit(); direction.setPlaceholderText('Shot size, camera movement or direction'); layout.addWidget(direction)
+        selected_image = ['']
+        def refresh():
+            prior.clear(); start = scenes[selector.currentIndex()].line; end = scenes[selector.currentIndex()+1].line if selector.currentIndex()+1 < len(scenes) else self.editor.blockCount()
+            prior.addItems([e.text for e in elements if start < e.line < end and e.kind == 'note' and e.text.startswith('Shot:')])
+        def pick():
+            filename, _ = QFileDialog.getOpenFileName(dialog,'Storyboard image','','Images (*.png *.jpg *.jpeg *.webp)')
+            if filename:
+                selected_image[0] = filename; image.setPixmap(QPixmap(filename).scaled(480,240,Qt.KeepAspectRatio,Qt.SmoothTransformation))
+        selector.currentIndexChanged.connect(refresh); refresh()
+        choose = QPushButton('Choose reference image'); choose.clicked.connect(pick); layout.addWidget(choose)
+        save = QPushButton('Add shot to scene'); save.clicked.connect(dialog.accept); layout.addWidget(save)
+        if dialog.exec() == QDialog.Accepted and direction.text().strip():
+            block = self.editor.document().findBlockByNumber(scenes[selector.currentIndex()].line)
+            cursor = QTextCursor(block); cursor.movePosition(QTextCursor.EndOfBlock)
+            note = direction.text().replace(']]', '] ]') + (' | Image: ' + selected_image[0].replace(']]', '] ]') if selected_image[0] else '')
+            cursor.insertText('\n\n[[Shot: ' + note + ']]'); self.editor.setTextCursor(cursor)
+
     def _forward_menu(self):
         if self.deadline:
             QMessageBox.information(self, "Forward writing", "The current session unlocks when its timer ends.")
@@ -696,7 +775,17 @@ class ScreenwriterWindow(QMainWindow):
             self.preview.setHtml(to_html(preview_text))
         self.preview.verticalScrollBar().setValue(scroll)
         words = len(re.findall(r"\b\w+\b", text))
-        pages = to_pdf(preview_text, io.BytesIO(), self.original_fdx)
+        page_lines = {}
+        pages = to_pdf(preview_text, io.BytesIO(), self.original_fdx if self.mode=='Screenplay' else None, page_lines, mode=self.mode)
+        selections = []; previous_page = 1
+        for line, page in sorted(page_lines.items()):
+            if page > previous_page:
+                block = self.editor.document().findBlockByNumber(line)
+                selection = QTextEdit.ExtraSelection(); selection.cursor = QTextCursor(block)
+                selection.format.setBackground(QColor('#39331c')); selection.format.setProperty(QTextFormat.FullWidthSelection,True)
+                selections.append(selection)
+            previous_page = page
+        self.editor.setExtraSelections(selections)
         note = " · preview and scene list limited to first 150,000 characters; export includes full draft" if len(text) > len(preview_text) else ""
         dialogue = sum(len(e.text.split()) for e in elements if e.kind == 'dialogue')
         self.status.setText(f"{self.path or 'Unsaved local draft'} · {self.mode} · {self.scenes.count()} scenes · ~{pages} pages / min · {words} words · {dialogue} dialogue words · {'autosaved locally' if self._autosave_ok else 'autosave pending'}{note}")

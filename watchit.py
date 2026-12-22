@@ -145,7 +145,7 @@ class WatchIT(QMainWindow):
         self.thumbnail_folder = tempfile.TemporaryDirectory(prefix='dp-play-')
         self.thumbnail_process.finished.connect(self._thumbnail_finished)
         self.thumbnail_request = None
-        self.shortcuts = json.loads(self.media_settings.value('play/shortcuts', '{}'))
+        self.shortcuts = self._read_preference('play/shortcuts', {})
         self._build()
         self.tracks_changed.connect(self._tracks)
         self._theme()
@@ -373,7 +373,14 @@ class WatchIT(QMainWindow):
     def _media_preferences(self, path):
         import hashlib
         key = hashlib.sha256(os.path.normcase(str(path.resolve())).encode()).hexdigest()
-        return json.loads(self.media_settings.value('play/files/' + key, '{}'))
+        return self._read_preference('play/files/' + key, {})
+
+    def _read_preference(self, key, default):
+        try:
+            value = json.loads(self.media_settings.value(key,json.dumps(default)))
+            return value if isinstance(value,type(default)) else default
+        except (ValueError,TypeError):
+            return default
 
     def _remember(self, finished=False):
         if self.active_path is None or self.player is None or self.pending_resume is not None:
@@ -480,11 +487,13 @@ class WatchIT(QMainWindow):
             setting = getattr(self.vlc.VideoAdjustOption, option); box = QSpinBox(); box.setRange(minimum, maximum); box.setValue(round(self.player.video_get_adjust_float(setting) * scale)); controls.append((box, setting, scale)); form.addRow(label, box)
         zoom = QSpinBox(); zoom.setRange(0, 300); zoom.setValue(round(self.player.video_get_scale() * 100)); form.addRow('Zoom % (0 auto)', zoom)
         crop = QLineEdit(self.player.video_get_crop_geometry() or ''); form.addRow('Crop (e.g. 16:9)', crop)
+        rotation = QComboBox(); rotation.addItems(['0','90','180','270']); rotation.setCurrentText(self.media_settings.value('play/rotation','0')); form.addRow('Rotation (next playback)',rotation)
         apply = QPushButton('Apply'); apply.clicked.connect(dialog.accept); form.addRow(apply)
         if dialog.exec() == QDialog.Accepted:
             self.player.video_set_adjust_int(self.vlc.VideoAdjustOption.Enable, 1)
             for box, setting, scale in controls: self.player.video_set_adjust_float(setting, box.value() / scale)
             self.player.video_set_scale(zoom.value() / 100); self.player.video_set_crop_geometry(crop.text() or None)
+            self.media_settings.setValue('play/rotation',rotation.currentText())
 
     def preview_thumbnail(self, position):
         if self.player is None or self.active_path is None or self.thumbnail_process.state() != QProcess.NotRunning: return
@@ -507,9 +516,12 @@ class WatchIT(QMainWindow):
         form = QFormLayout(dialog)
         bands = []
         saved = json.loads(self.media_settings.value('play/equalizer', '[0,0,0,0,0,0,0,0,0,0]'))
+        preset = QComboBox(); preset.addItems(['Custom','Flat','Bass boost','Treble boost','Vocal clarity']); form.addRow('Preset',preset)
         for i, hz in enumerate((60, 170, 310, 600, 1000, 3000, 6000, 12000, 14000, 16000)):
             band = QSpinBox(); band.setRange(-20, 20); band.setSuffix(' dB'); band.setValue(saved[i])
             form.addRow(f'{hz} Hz', band); bands.append(band)
+        presets = {'Custom':saved,'Flat':[0]*10,'Bass boost':[8,6,4,2,0,0,0,0,0,0],'Treble boost':[0,0,0,0,0,2,4,6,6,5],'Vocal clarity':[-3,-2,0,3,5,5,2,0,-2,-3]}
+        preset.currentTextChanged.connect(lambda name: [band.setValue(value) for band,value in zip(bands,presets[name])])
         apply = QPushButton('Apply and save custom preset')
         apply.clicked.connect(dialog.accept); form.addRow(apply)
         if dialog.exec() == QDialog.Accepted:
@@ -743,6 +755,9 @@ class WatchIT(QMainWindow):
         self.pending_resume = self._media_preferences(path)
         self.player.stop()
         media = self.instance.media_new_path(str(path))
+        rotation = self.media_settings.value('play/rotation','0')
+        if rotation != '0':
+            media.add_option(':video-filter=transform'); media.add_option(':transform-type='+rotation)
         for name in ('freetype-font', 'freetype-fontsize', 'freetype-color', 'freetype-background-opacity', 'freetype-background-color', 'sub-margin'):
             value = self.media_settings.value('play/subtitle/' + name)
             if value is not None: media.add_option(f':{name}={value}')

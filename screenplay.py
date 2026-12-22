@@ -349,8 +349,13 @@ def to_markdown(source: str) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def to_pdf(source: str, target, layout_fdx: bytes | None = None) -> int:
+def to_pdf(source: str, target, layout_fdx: bytes | None = None, page_lines: dict[int, int] | None = None, mode: str = 'Screenplay') -> int:
     title, elements = parse_fountain(source)
+    if mode == 'General':
+        title = {}; elements = [Element('general', line, i) for i, line in enumerate(source.splitlines())]
+    elif mode == 'Theatre':
+        for item in elements:
+            if re.match(r'^(ACT|SCENE)\s+[\wIVX]+', item.text, re.I): item.kind = 'scene'
     width, height = letter
     layout = None
     styles = {}
@@ -393,6 +398,10 @@ def to_pdf(source: str, target, layout_fdx: bytes | None = None) -> int:
                  "character": (252, 280), "dialogue": (180, 252), "parenthetical": (216, 216),
                  "transition": (108, 432), "centered": (108, 432), "lyric": (180, 252),
                  "general": (108, 432)}
+    if mode == 'Theatre':
+        locations.update(character=(108,432), dialogue=(108,432), parenthetical=(108,432))
+    elif mode == 'General':
+        locations['general'] = (72,468)
 
     def new_page():
         nonlocal page, y
@@ -419,9 +428,11 @@ def to_pdf(source: str, target, layout_fdx: bytes | None = None) -> int:
         alignment = paragraph_spec.get("Alignment") if paragraph_spec is not None else ""
         align = {"Left": 0, "Center": 1, "Centered": 1, "Right": 2, "Justified": 4}.get(
             alignment, 2 if element.kind == "transition" else 1 if element.kind == "centered" else 0)
+        if mode == 'Theatre' and element.kind == 'character': align = 1
         style = ParagraphStyle("script", fontName="Courier-Bold" if element.kind in {"scene", "character", "transition"} else "Courier",
                                fontSize=size, leading=size * spacing, alignment=align)
-        paragraph = Paragraph(_inline_html(element.text) or "&nbsp;", style)
+        content = html.escape(element.text) if mode == 'General' else _inline_html(element.text)
+        paragraph = Paragraph(content or "&nbsp;", style)
         _, block_height = paragraph.wrap(available, height)
         before = number(paragraph_spec.get("SpaceBefore") if paragraph_spec is not None else None,
                         0 if element.kind in {"dialogue", "parenthetical"} else 12, 0, 72)
@@ -435,6 +446,8 @@ def to_pdf(source: str, target, layout_fdx: bytes | None = None) -> int:
             new_page()
         if y - before - min(block_height, 24) < bottom_margin:
             new_page()
+        if page_lines is not None:
+            page_lines[element.line] = page
         y -= before
         pending = [paragraph]
         while pending:
@@ -468,6 +481,10 @@ def to_pdf(source: str, target, layout_fdx: bytes | None = None) -> int:
                 continue
             if y - needed < bottom_margin:
                 new_page()
+            if page_lines is not None:
+                for speech in item:
+                    for element in speech:
+                        page_lines[element.line] = page
             for x, column in zip((108, 333), columns):
                 top = y
                 for paragraph, block_height, before, *_ in column:

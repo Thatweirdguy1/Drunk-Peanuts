@@ -243,6 +243,11 @@ select:focus-visible {
   --font-sans: "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
+html[data-theme="Graphite"] { --color-base:#13171b; --color-panel:#21272d; --color-surface:#303d48; --color-line:#465360; --color-yellow:#91c9ec; --color-purple:#75a9ce; --color-purple-light:#a7d8fa; }
+html[data-theme="Forest"] { --color-base:#111b18; --color-panel:#1e3028; --color-surface:#2d4538; --color-line:#41594b; --color-yellow:#aad991; --color-purple:#75ad85; --color-purple-light:#c5e8bd; }
+html[data-theme]:not([data-theme="Original"]) .workspace-header, html[data-theme]:not([data-theme="Original"]) .workspace-toolbar, html[data-theme]:not([data-theme="Original"]) .workspace-rail, html[data-theme]:not([data-theme="Original"]) .command-panel { background:var(--color-panel); border-color:var(--color-line); }
+html[data-theme]:not([data-theme="Original"]) .button-primary { background:var(--color-yellow); }
+
 * {
   box-sizing: border-box;
 }

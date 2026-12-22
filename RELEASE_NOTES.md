@@ -1,3 +1,9 @@
+# 0.34.0 — Play and Writer expansion
+
+Play adds local per-file resume and preferences, timeline previews, custom equalizer settings, shortcuts, chapters, subtitle styling, frame/GIF capture, video adjustments, favourites, A–B repeat and sleep timer. Writer adds planning tools, character profiles and shared-scene relationships, revision snapshots and comparison, dialogue/production exports, scene cards, writing modes, project JSON and focus timers. Suite preferences include themes, keyboard command customization, restoration, history management and release checks with checksum-verified Windows installer downloads.
+
+Live VLC verification covered resume, rate restoration and thumbnail extraction. Writer's native paste path supports external dictation workflows, with a regression for preserving protected text during paste. Live Wispr Flow microphone dictation and full Vom Draft parity still require verification. Theatre layout, storyboarding and shooting schedules are basic local workflows rather than complete professional production systems.
+
 # 0.33.6 — Compact Play controls
 
 Compact icon menus for speed, audio and subtitles; cursor hides on mouse inactivity and returns with pointer movement. Includes top-right playback shortcut notifications.
