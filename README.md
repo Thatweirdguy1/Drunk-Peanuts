@@ -1,5 +1,15 @@
 # Drunk Peanuts
 
+<p align="center"><img src="assets/logo.png" alt="Drunk Peanuts." width="480"></p>
+
+[![Desktop builds](https://github.com/Thatweirdguy1/Drunk-Peanuts/actions/workflows/release.yml/badge.svg)](https://github.com/Thatweirdguy1/Drunk-Peanuts/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
+[![Local and offline](https://img.shields.io/badge/files-local%20%26%20offline-ffdd22)](#privacy-and-security)
+
+A free, local desktop converter and creative suite for Windows and macOS. Convert files, work with PDFs, images, media, ZIPs and OCR, or create documents, tables, presentations, formulas, drawings, databases, screenplays, and play media with Play.
+
+[Download](#download) · [Workspaces](#creative-workspaces) · [Play](#play) · [Writer](#writers-drafts) · [Privacy](#privacy-and-security)
+
 ## Play & Writer — 0.34.0
 
 The 0.34.0 source extends local playback and screenwriting with per-file playback settings, chapter controls, an equalizer, scene reordering, revision comparison, project JSON, additional writing tools and suite-wide preferences. See the [release notes](RELEASE_NOTES.md) for capability limits and verification details.
@@ -10,7 +20,16 @@ The 0.34.0 source extends local playback and screenwriting with per-file playbac
 
 [Stitch desktop concepts](https://stitch.withgoogle.com/projects/11149927256888480804) · [Editable Figma design](https://www.figma.com/design/ndL8t4SGHu25HmLtNOc9e5)
 
+| Play | Writer | Suite |
+| --- | --- | --- |
+| Resume, track preferences and chapter navigation | Scene cards, character profiles and story beats | Three selectable themes and command shortcuts |
+| Equalizer, sync and subtitle appearance | Revision comparison and rotating local backups | Recent files and workspace restoration |
+| Timeline previews, frame/GIF capture, video adjustments | JSON projects, dialogue exports, shot notes and basic schedules | Update checks and verified Windows installer download |
+
 Writer accepts native text insertion and paste, including the insertion mechanism used by [Wispr Flow](https://wisprflow.ai/features). Focus the draft editor before dictating. The clipboard-insertion regression is covered locally; live microphone dictation still requires verification with Wispr Flow running.
+
+<details>
+<summary>Recent Play improvements (0.33.x)</summary>
 
 **0.33.6:** compact icon controls for speed, audio and subtitles, with a slim transport bar and cursor auto-hide. Volume, speed and aspect-ratio shortcuts display a brief top-right notification.
 
@@ -26,13 +45,7 @@ Writer accepts native text insertion and paste, including the insertion mechanis
 | --- | --- |
 | ![Play controls with a synthetic aspect-ratio test](docs/play-controls-0333.png) | ![The same fullscreen frame after controls hide](docs/play-fullscreen-0333.png) |
 
-<p align="center"><img src="assets/logo.png" alt="Drunk Peanuts." width="480"></p>
-
-[![Desktop builds](https://github.com/Thatweirdguy1/Drunk-Peanuts/actions/workflows/release.yml/badge.svg)](https://github.com/Thatweirdguy1/Drunk-Peanuts/actions/workflows/release.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
-[![Local and offline](https://img.shields.io/badge/files-local%20%26%20offline-ffdd22)](#privacy-and-security)
-
-A free, local desktop converter and creative suite for Windows and macOS. Convert files, work with PDFs, images, media, ZIPs and OCR, or create documents, tables, presentations, formulas, drawings, databases, screenplays, and play media with Play.
+</details>
 
 The Stitch-inspired React interface spans **Pages, Tables, Dazzle, Organize, Sketch, Formulaic, Writer and Play**. Tailwind CSS, Lucide icons and the original DP identity bring a shared black, yellow and purple workspace to the desktop suite.
 
