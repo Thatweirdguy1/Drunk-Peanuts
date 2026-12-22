@@ -5,18 +5,23 @@ from __future__ import annotations
 import os
 import re
 import time
+import json
+import difflib
+import html
+import io
+import csv
 from collections import Counter
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QTimer, QSize
+from PySide6.QtCore import QSettings, Qt, QTimer, QSize, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QSyntaxHighlighter, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
-    QPushButton, QSplitter, QTextBrowser, QVBoxLayout, QWidget, QToolBar,
+    QPushButton, QSplitter, QTextBrowser, QVBoxLayout, QWidget, QToolBar, QAbstractItemView,
 )
 
-from screenplay import SCENE, TITLE_KEYS, export_script, from_fdx, merge_fdx, parse_fountain, to_html
+from screenplay import SCENE, TITLE_KEYS, export_script, from_fdx, merge_fdx, parse_fountain, to_html, to_pdf
 from ui import action as icon_action, icon_button, editor_theme, refresh_icons
 
 
@@ -42,10 +47,21 @@ class FountainHighlighter(QSyntaxHighlighter):
 
 
 class ScriptEditor(QPlainTextEdit):
+    completion_requested = Signal()
+    entered = Signal(str)
     def __init__(self):
         super().__init__()
         self.locked_prefix = ""
         self.forward_only = False
+        self.setAccessibleName('Screenplay draft editor')
+        self.setAccessibleDescription('Editable script text. Focus this field to type or dictate using Wispr Flow.')
+
+    def insertFromMimeData(self, source):
+        if self.forward_only and self.textCursor().selectionStart() < len(self.locked_prefix):
+            cursor = self.textCursor()
+            cursor.movePosition(QTextCursor.End)
+            self.setTextCursor(cursor)
+        super().insertFromMimeData(source)
 
     def keyPressEvent(self, event):
         if self.forward_only:
@@ -57,7 +73,13 @@ class ScriptEditor(QPlainTextEdit):
                 self.setTextCursor(cursor)
                 if event.key() in {Qt.Key_Backspace, Qt.Key_Delete} or event.matches(QKeySequence.Undo) or event.matches(QKeySequence.Redo):
                     return
+        if event.key() == Qt.Key_Space and event.modifiers() == Qt.ControlModifier:
+            self.completion_requested.emit()
+            return
+        previous = self.textCursor().block().text()
         super().keyPressEvent(event)
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            self.entered.emit(previous)
 
 
 class ScreenwriterWindow(QMainWindow):
@@ -74,6 +96,10 @@ class ScreenwriterWindow(QMainWindow):
         self.deadline = 0.0
         self._building = False
         self._autosave_ok = False
+        self._last_backup = 0.0
+        self.mode = 'Screenplay'
+        self.super_mode = False
+        self.word_locks = []
         self._build()
         self._theme()
         QApplication.instance().styleHints().colorSchemeChanged.connect(self._theme)
@@ -117,7 +143,10 @@ class ScreenwriterWindow(QMainWindow):
         self.addToolBar(toolbar)
         for label, callback in (("New", self._new), ("Open", self._open), ("Save", self._save),
                                 ("Export", self._export), ("Title page", self._title_page),
-                                ("Find", self._find), ("Beat map", self._beat_map)):
+                                ("Find", self._find), ("Beat map", self._beat_map),
+                                ("Writing mode", self._writing_mode), ("Scene cards", self._scene_cards),
+                                ("Characters", self._characters), ("Revisions", self._revisions),
+                                ("Project JSON", self._project_json), ("Production breakdown", self._breakdown)):
             item = icon_action(toolbar, label, callback)
             item.setShortcut(QKeySequence())  # Existing writing shortcuts below own these keys.
         self.forward = QPushButton("Forward writing")
@@ -149,6 +178,8 @@ class ScreenwriterWindow(QMainWindow):
         self.scenes.itemClicked.connect(self._jump)
         splitter.addWidget(self.scenes)
         self.editor = ScriptEditor()
+        self.editor.completion_requested.connect(self._completion)
+        self.editor.entered.connect(self._enter_element)
         self.editor.setFont(QFont("Courier New", 12))
         self.editor.setTabStopDistance(32)
         self.editor.textChanged.connect(self._changed)
@@ -194,6 +225,7 @@ class ScreenwriterWindow(QMainWindow):
         self.editor.document().setModified(False)
 
     def _new(self):
+        if self.editor.forward_only: return
         if self.editor.document().isModified() and not self._ask_save():
             return
         self.path = None
@@ -213,6 +245,7 @@ class ScreenwriterWindow(QMainWindow):
         return True
 
     def _open(self, path=None):
+        if self.editor.forward_only: return
         if self.editor.document().isModified() and not self._ask_save():
             return
         filename = str(path) if path else QFileDialog.getOpenFileName(self, "Open script", "", "Scripts (*.fountain *.fdx *.txt *.md);;All files (*)")[0]
@@ -244,6 +277,8 @@ class ScreenwriterWindow(QMainWindow):
             if path.exists() and QMessageBox.question(self, "Replace file?", f"Replace {path.name}?") != QMessageBox.Yes:
                 return False
         try:
+            if path.exists():
+                self._backup(path.read_text(encoding='utf-8-sig'), path)
             self._atomic_write(path, self.editor.toPlainText())
             self.path = path
             self.editor.document().setModified(False)
@@ -297,6 +332,7 @@ class ScreenwriterWindow(QMainWindow):
             QMessageBox.warning(self, "Cannot export", str(error))
 
     def _title_page(self):
+        if self.editor.forward_only: return
         title, _ = parse_fountain(self.editor.toPlainText())
         dialog = QDialog(self)
         dialog.setWindowTitle("Title page")
@@ -320,6 +356,7 @@ class ScreenwriterWindow(QMainWindow):
         self.editor.setPlainText("\n".join(header + [""] + lines).rstrip() + "\n")
 
     def _beat_map(self):
+        if self.editor.forward_only: return
         dialog = QDialog(self)
         dialog.setWindowTitle("Beat map")
         dialog.resize(440, 520)
@@ -358,7 +395,17 @@ class ScreenwriterWindow(QMainWindow):
         if self.editor.forward_only:
             return
         self.element.setCurrentIndex(index)
-        cursor, line = self._line()
+        cursor = self.editor.textCursor()
+        start, end = cursor.selectionStart(), cursor.selectionEnd()
+        first = self.editor.document().findBlock(start)
+        last = self.editor.document().findBlock(max(start, end - 1))
+        cursor.setPosition(first.position())
+        cursor.setPosition(last.position() + len(last.text()), QTextCursor.KeepAnchor)
+        lines = cursor.selectedText().split('\u2029')
+        cursor.insertText('\n'.join(self._format_line(index, line) for line in lines))
+        self.editor.setTextCursor(cursor)
+
+    def _format_line(self, index, line):
         text = line.strip().lstrip("@.!>")
         if index == 0:
             text = text.upper() if text else "INT. LOCATION - DAY"
@@ -374,8 +421,7 @@ class ScreenwriterWindow(QMainWindow):
             text = ">" + (text.upper() or "CUT TO:")
         elif index == 6:
             text = "." + (text.upper() or "ANGLE ON")
-        cursor.insertText(text)
-        self.editor.setTextCursor(cursor)
+        return text
 
     def _emphasize(self, marker: str):
         if self.editor.forward_only:
@@ -388,6 +434,7 @@ class ScreenwriterWindow(QMainWindow):
             self.editor.setTextCursor(cursor)
 
     def _dual(self):
+        if self.editor.forward_only: return
         cursor, line = self._line()
         if line.strip().startswith("@") and not line.rstrip().endswith("^"):
             cursor.insertText(line.rstrip() + " ^")
@@ -401,14 +448,172 @@ class ScreenwriterWindow(QMainWindow):
         if ok:
             self.editor.insertPlainText("\n@" + choice + "\n")
 
+    def _completion(self):
+        cursor, line = self._line()
+        _, elements = parse_fountain(self.editor.toPlainText())
+        scene = bool(SCENE.match(line.strip()))
+        kind = 'scene' if scene else 'character'
+        prefix = line.strip().lstrip('@').casefold()
+        choices = [name for name, _ in Counter(e.text for e in elements if e.kind == kind).most_common()
+                   if name.casefold().startswith(prefix)]
+        if choices:
+            value, ok = QInputDialog.getItem(self, 'Autocomplete', 'Choose suggestion', choices, 0, False)
+            if ok and not self.editor.forward_only:
+                cursor.insertText(value if scene else '@' + value)
+
+    def _enter_element(self, previous):
+        if self.mode == 'General' or self.editor.forward_only: return
+        value = previous.strip()
+        current = self.element.currentIndex()
+        if SCENE.match(value) or value.startswith('.') or (self.mode == 'Theatre' and re.match(r'^(ACT|SCENE)\b', value, re.I)):
+            self.element.setCurrentIndex(1)
+        elif value.startswith('@') or (value.isupper() and 0 < len(value) <= 40 and not value.endswith('TO:')):
+            self.element.setCurrentIndex(3)
+        elif not value and current == 1:
+            self.element.setCurrentIndex(2)
+            self.editor.insertPlainText('@')
+        elif not value and current == 3:
+            self.element.setCurrentIndex(1)
+
+    def _writing_mode(self):
+        mode, ok = QInputDialog.getItem(self, 'Writing mode', 'Choose format', ['Screenplay', 'Theatre', 'General'], 0, False)
+        if ok:
+            self.mode = mode
+            self._refresh()
+
+    def _scene_cards(self):
+        if self.editor.forward_only: return
+        text = self.editor.toPlainText()
+        lines = text.splitlines(keepends=True)
+        _, elements = parse_fountain(text)
+        scenes = [e for e in elements if e.kind == 'scene']
+        if not scenes: return
+        starts = [e.line for e in scenes] + [len(lines)]
+        dialog = QDialog(self); dialog.setWindowTitle('Scene cards'); dialog.resize(580, 480)
+        layout = QVBoxLayout(dialog); cards = QListWidget()
+        cards.setDragDropMode(QAbstractItemView.InternalMove)
+        for i, scene in enumerate(scenes):
+            item = QListWidgetItem(scene.text); item.setData(Qt.UserRole, i); cards.addItem(item)
+        layout.addWidget(QLabel('Drag scenes to reorder. Scene text moves with each card.'))
+        layout.addWidget(cards)
+        apply = QPushButton('Apply order'); apply.clicked.connect(dialog.accept); layout.addWidget(apply)
+        if dialog.exec() == QDialog.Accepted:
+            order = [cards.item(i).data(Qt.UserRole) for i in range(cards.count())]
+            blocks = [''.join(lines[starts[i]:starts[i + 1]]).rstrip('\n') for i in order]
+            cursor = self.editor.textCursor(); cursor.select(QTextCursor.Document)
+            cursor.insertText(''.join(lines[:starts[0]]) + '\n\n'.join(blocks) + '\n')
+
+    def _characters(self):
+        _, elements = parse_fountain(self.editor.toPlainText())
+        names = Counter(e.text for e in elements if e.kind == 'character')
+        if not names: return
+        dialog = QDialog(self); dialog.setWindowTitle('Character profiles & relationships'); dialog.resize(600, 460)
+        layout = QVBoxLayout(dialog)
+        person = QComboBox(); person.addItems([name for name, _ in names.most_common()]); layout.addWidget(person)
+        relationships = QLabel(); relationships.setWordWrap(True); layout.addWidget(relationships)
+        cast_by_scene = []
+        for element in elements:
+            if element.kind == 'scene': cast_by_scene.append(set())
+            elif element.kind == 'character' and cast_by_scene: cast_by_scene[-1].add(element.text)
+        profile = QPlainTextEdit(); profile.setPlaceholderText('Character description, motivation and relationships'); layout.addWidget(profile)
+        def load():
+            prefix = '[[Character: ' + person.currentText() + ' | '
+            profile.setPlainText(next((line[len(prefix):-2] for line in self.editor.toPlainText().splitlines() if line.startswith(prefix) and line.endswith(']]')), ''))
+            name = person.currentText()
+            related = Counter(other for cast in cast_by_scene if name in cast for other in cast if other != name)
+            relationships.setText('Shared scenes: ' + (', '.join(f'{other} ({count})' for other, count in related.most_common()) or 'None'))
+        person.currentIndexChanged.connect(load); load()
+        def save():
+            if self.editor.forward_only: return
+            prefix = '[[Character: ' + person.currentText() + ' | '
+            lines = [line for line in self.editor.toPlainText().splitlines() if not line.startswith(prefix)]
+            lines.extend(['', prefix + profile.toPlainText().replace('\n', ' / ').replace(']]', '] ]') + ']]'])
+            cursor = self.editor.textCursor(); cursor.select(QTextCursor.Document); cursor.insertText('\n'.join(lines))
+            dialog.accept()
+        button = QPushButton('Save profile in script'); button.clicked.connect(save); layout.addWidget(button); dialog.exec()
+
+    def _backup(self, text, path=None):
+        import hashlib
+        key = hashlib.sha256(str(path or self.path or 'untitled').encode()).hexdigest()[:16]
+        folder = self.autosave.parent / 'writer-revisions' / key
+        folder.mkdir(parents=True, exist_ok=True)
+        self._atomic_write(folder / f'{time.time_ns()}.fountain', text)
+        for old in sorted(folder.glob('*.fountain'))[:-20]: old.unlink()
+
+    def _revisions(self):
+        folder = self.autosave.parent / 'writer-revisions'
+        paths = sorted(folder.glob('*/*.fountain'), key=lambda p: p.stat().st_mtime, reverse=True)
+        if not paths: return
+        labels = [time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(p.stat().st_mtime)) + ' · ' + p.parent.name for p in paths]
+        choice, ok = QInputDialog.getItem(self, 'Compare revision', 'Saved version', labels, 0, False)
+        if ok:
+            old = paths[labels.index(choice)].read_text(encoding='utf-8')
+            dialog = QDialog(self); dialog.resize(850, 600); dialog.setWindowTitle('Revision comparison')
+            layout = QVBoxLayout(dialog); diff = QPlainTextEdit(); diff.setReadOnly(True)
+            diff.setPlainText('\n'.join(difflib.unified_diff(old.splitlines(), self.editor.toPlainText().splitlines(), 'Saved version', 'Current draft', lineterm='')))
+            layout.addWidget(diff); dialog.exec()
+
+    def _project_json(self):
+        choice, ok = QInputDialog.getItem(self, 'Project JSON', 'Operation', ['Export project', 'Import project'], 0, False)
+        if not ok: return
+        try:
+            if choice == 'Export project':
+                filename, _ = QFileDialog.getSaveFileName(self, 'Save project', 'Untitled.json', 'JSON (*.json)')
+                if filename: self._atomic_write(Path(filename), json.dumps({'version': 1, 'mode': self.mode, 'fountain': self.editor.toPlainText()}, ensure_ascii=False, indent=2))
+            elif not self.editor.forward_only and (not self.editor.document().isModified() or self._ask_save()):
+                filename, _ = QFileDialog.getOpenFileName(self, 'Open project', '', 'JSON (*.json)')
+                if not filename: return
+                project = json.loads(Path(filename).read_text(encoding='utf-8'))
+                if not isinstance(project.get('fountain'), str) or project.get('mode') not in ('Screenplay', 'Theatre', 'General'):
+                    raise ValueError('Invalid Writer project')
+                self.path = None; self.original_fdx = None; self.imported_fountain = None
+                self.mode = project['mode']; self.editor.setPlainText(project['fountain']); self.editor.document().setModified(True)
+        except (OSError, ValueError, AttributeError) as error:
+            QMessageBox.warning(self, 'Project JSON', str(error))
+
+    def _breakdown(self):
+        _, elements = parse_fountain(self.editor.toPlainText())
+        rows = []; speaker = None; scene = None; scenes = []
+        for e in elements:
+            if e.kind == 'scene':
+                rows.append('\n' + e.text); scene = {'scene': e.text, 'cast': set(), 'shots': [], 'notes': []}; scenes.append(scene)
+            elif e.kind == 'character':
+                speaker = e.text; rows.append('Cast: ' + speaker)
+                if scene is not None: scene['cast'].add(speaker)
+            elif e.kind == 'dialogue' and speaker: rows.append(speaker + ': ' + e.text)
+            elif e.kind == 'note' and scene is not None:
+                scene['notes'].append(e.text)
+                if e.text.lower().startswith('shot:'): scene['shots'].append(e.text[5:].strip())
+        option, ok = QInputDialog.getItem(self, 'Production breakdown', 'Choose an export', ['Scene and dialogue text', 'Character dialogue', 'Shooting schedule CSV'], 0, False)
+        if not ok: return
+        if option == 'Character dialogue':
+            names = list(dict.fromkeys(e.text for e in elements if e.kind == 'character'))
+            if not names: return
+            character, ok = QInputDialog.getItem(self, 'Dialogue export', 'Character', names, 0, False)
+            if not ok: return
+            rows = []; speaker = None
+            for e in elements:
+                if e.kind == 'scene': current_scene = e.text; speaker = None
+                elif e.kind == 'character': speaker = e.text
+                elif e.kind == 'dialogue' and speaker == character: rows.append(e.text)
+        filename, _ = QFileDialog.getSaveFileName(self, 'Export production information', 'schedule.csv' if option.endswith('CSV') else 'breakdown.txt', 'CSV (*.csv)' if option.endswith('CSV') else 'Text (*.txt)')
+        if filename:
+            if option.endswith('CSV'):
+                output = io.StringIO(); writer = csv.writer(output)
+                writer.writerow(['Day', 'Scene', 'Cast', 'Shots', 'Production notes'])
+                for i, record in enumerate(scenes, 1): writer.writerow(['', i, ', '.join(sorted(record['cast'])), ' / '.join(record['shots']), record['scene'] + ' / ' + ' / '.join(record['notes'])])
+                self._atomic_write(Path(filename), output.getvalue())
+            else: self._atomic_write(Path(filename), '\n'.join(rows))
+
     def _forward_menu(self):
         if self.deadline:
             QMessageBox.information(self, "Forward writing", "The current session unlocks when its timer ends.")
             return
-        choice, ok = QInputDialog.getItem(self, "Forward writing", "Append-only session:",
-                                          ["5 minutes", "15 minutes", "30 minutes", "60 minutes"], 0, False)
+        choice, ok = QInputDialog.getInt(self, 'Forward writing', 'Duration in minutes', 15, 1, 1440)
         if ok:
-            self.deadline = time.time() + int(choice.split()[0]) * 60
+            self.super_mode = QMessageBox.question(self, 'Writing intensity', 'Lock words after ten seconds?') == QMessageBox.Yes
+            self.word_locks = []
+            self.deadline = time.time() + choice * 60
             self.settings.setValue("forward_deadline", self.deadline)
             self.editor.forward_only = True
             self.editor.locked_prefix = self.editor.toPlainText().rpartition("\n")[0]
@@ -430,6 +635,11 @@ class ScreenwriterWindow(QMainWindow):
             self.settings.remove("forward_deadline")
             self.forward.setToolTip("Forward writing")
         else:
+            if self.super_mode:
+                while self.word_locks and time.monotonic() - self.word_locks[0][0] >= 10:
+                    _, prefix = self.word_locks.pop(0)
+                    if self.editor.toPlainText().startswith(prefix) and len(prefix) > len(self.editor.locked_prefix):
+                        self.editor.locked_prefix = prefix
             self.forward.setToolTip(f"Forward writing: {remaining // 60:02}:{remaining % 60:02} remaining")
 
     def _changed(self):
@@ -440,13 +650,21 @@ class ScreenwriterWindow(QMainWindow):
             self.editor.blockSignals(False)
         if self.deadline:
             text = self.editor.toPlainText()
-            self.editor.locked_prefix = text.rpartition("\n")[0]
+            if self.super_mode:
+                prefix = text[:max(text.rfind(' '), text.rfind('\n')) + 1]
+                if prefix and (not self.word_locks or self.word_locks[-1][1] != prefix):
+                    self.word_locks.append((time.monotonic(), prefix))
+            else:
+                self.editor.locked_prefix = text.rpartition("\n")[0]
         self.refresh.start()
         self.autosave_timer.start()
 
     def _autosave(self):
         try:
             self._atomic_write(self.autosave, self.editor.toPlainText())
+            if self.editor.document().isModified() and time.monotonic() - self._last_backup >= 300:
+                self._backup(self.editor.toPlainText())
+                self._last_backup = time.monotonic()
             self._autosave_ok = True
             self.status.setText(self.status.text().replace("autosave pending", "autosaved locally"))
         except OSError:
@@ -470,12 +688,18 @@ class ScreenwriterWindow(QMainWindow):
                 item.setData(Qt.UserRole, element.line)
                 self.scenes.addItem(item)
         scroll = self.preview.verticalScrollBar().value()
-        self.preview.setHtml(to_html(preview_text))
+        if self.mode == 'General':
+            self.preview.setHtml('<pre style="white-space:pre-wrap">' + html.escape(preview_text) + '</pre>')
+        elif self.mode == 'Theatre':
+            self.preview.setHtml(to_html(preview_text).replace('</style>', '.character{text-align:center;margin-left:0}.dialogue,.parenthetical{margin-left:0;margin-right:0}.parenthetical{font-style:italic}</style>'))
+        else:
+            self.preview.setHtml(to_html(preview_text))
         self.preview.verticalScrollBar().setValue(scroll)
         words = len(re.findall(r"\b\w+\b", text))
-        pages = max(1, (sum(max(1, len(element.text) // 65 + 1) for element in elements) + 54) // 55)
+        pages = to_pdf(preview_text, io.BytesIO(), self.original_fdx)
         note = " · preview and scene list limited to first 150,000 characters; export includes full draft" if len(text) > len(preview_text) else ""
-        self.status.setText(f"{self.path or 'Unsaved local draft'} · {self.scenes.count()} scenes · ~{pages} preview pages · {words} words · {'autosaved locally' if self._autosave_ok else 'autosave pending'}{note}")
+        dialogue = sum(len(e.text.split()) for e in elements if e.kind == 'dialogue')
+        self.status.setText(f"{self.path or 'Unsaved local draft'} · {self.mode} · {self.scenes.count()} scenes · ~{pages} pages / min · {words} words · {dialogue} dialogue words · {'autosaved locally' if self._autosave_ok else 'autosave pending'}{note}")
 
     def _jump(self, item: QListWidgetItem):
         line = item.data(Qt.UserRole)

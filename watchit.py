@@ -6,13 +6,16 @@ import os
 import sys
 import ctypes
 import time
+import json
+import random
+import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, Signal, QThread, QSettings
+from PySide6.QtCore import Qt, QTimer, Signal, QThread, QSettings, QProcess
 from PySide6.QtGui import QAction, QKeySequence, QCursor
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout,
     QLabel, QListWidget, QListWidgetItem, QAbstractItemView, QMainWindow, QMessageBox, QPushButton, QSlider, QSpinBox,
-    QVBoxLayout, QWidget, QFormLayout, QScrollArea, QFrame, QDialog)
+    QVBoxLayout, QWidget, QFormLayout, QScrollArea, QFrame, QDialog, QCheckBox, QInputDialog, QLineEdit, QToolTip, QGridLayout)
 from ui import icon_button, icon, palette
 from windows_integration import MEDIA_EXTENSIONS
 
@@ -131,6 +134,18 @@ class WatchIT(QMainWindow):
         self.scanner = None
         self.scan_requests = []
         self.scan_generation = 0
+        self.media_settings = QSettings()
+        self.pending_resume = None
+        self.last_saved = 0
+        self.active_path = None
+        self.external_subtitle = None
+        self.repeat_range = None
+        self.sleep_deadline = 0
+        self.thumbnail_process = QProcess(self)
+        self.thumbnail_folder = tempfile.TemporaryDirectory(prefix='dp-play-')
+        self.thumbnail_process.finished.connect(self._thumbnail_finished)
+        self.thumbnail_request = None
+        self.shortcuts = json.loads(self.media_settings.value('play/shortcuts', '{}'))
         self._build()
         self.tracks_changed.connect(self._tracks)
         self._theme()
@@ -153,6 +168,9 @@ class WatchIT(QMainWindow):
         self.player.event_manager().event_attach(self.vlc.EventType.MediaPlayerESAdded, lambda _: self.tracks_changed.emit())
         self.player.video_set_mouse_input(False)
         self.player.video_set_key_input(False)
+        saved_eq = self.media_settings.value('play/equalizer')
+        if saved_eq:
+            self._apply_equalizer(json.loads(saved_eq))
         self._enable_playback(True)
         self.statusBar().showMessage("Open media · Space: play/pause · F11: fullscreen")
 
@@ -173,6 +191,7 @@ class WatchIT(QMainWindow):
         self.seek.setRange(0, 1000)
         self.seek.sliderPressed.connect(lambda: setattr(self, "seeking", True))
         self.seek.sliderReleased.connect(self._seek)
+        self.seek.sliderMoved.connect(self.preview_thumbnail)
         page.addWidget(self.seek)
         self.time_label = QLabel("00:00:00 / 00:00:00")
         page.addWidget(self.time_label)
@@ -207,7 +226,7 @@ class WatchIT(QMainWindow):
         row.insertWidget(row.count() - 1, self.options_toggle)
         self.options_scroll = QDialog(self)
         self.options_scroll.setWindowTitle("Playback options · Play")
-        self.options_scroll.resize(560, 520)
+        self.options_scroll.resize(680, 700)
         settings_layout = QVBoxLayout(self.options_scroll)
         settings_scroll = QScrollArea()
         settings_scroll.setWidgetResizable(True)
@@ -265,6 +284,7 @@ class WatchIT(QMainWindow):
         device_row.addWidget(refresh_devices)
         sync.addRow("Output device", device_row)
         advanced_layout.addLayout(sync)
+        self._advanced_controls(advanced_layout)
         shortcuts = QLabel('F / F11: fullscreen · C / A: aspect ratio · V: subtitles / off · B: audio track\nH / G: speed ±0.5× (0.25–4×) · ↑ / ↓: volume ±5% (0–200%)\n← / →: seek ±10 seconds · Space: play/pause · M: mute · Esc: exit view')
         shortcuts.setWordWrap(True)
         sync.addRow('Keyboard', shortcuts)
@@ -349,6 +369,212 @@ class WatchIT(QMainWindow):
         self.volume.setToolTip(f'Volume: {value}% · 100% is normal; up to 200% boost')
         if self.player is not None:
             self.player.audio_set_volume(value)
+
+    def _media_preferences(self, path):
+        import hashlib
+        key = hashlib.sha256(os.path.normcase(str(path.resolve())).encode()).hexdigest()
+        return json.loads(self.media_settings.value('play/files/' + key, '{}'))
+
+    def _remember(self, finished=False):
+        if self.active_path is None or self.player is None or self.pending_resume is not None:
+            return
+        if not finished and self.player.get_state() not in (self.vlc.State.Playing, self.vlc.State.Paused):
+            return
+        import hashlib
+        key = hashlib.sha256(os.path.normcase(str(self.active_path.resolve())).encode()).hexdigest()
+        elapsed = self.player.get_time()
+        data = dict(path=str(self.active_path), position=0 if finished else max(0, elapsed),
+                    speed=self.speed.currentData(), aspect=self.aspect.currentIndex(),
+                    audio=self.audio.currentData(), subtitles=self.subtitles.currentData(),
+                    audio_delay=self.audio_sync.value(), subtitle_delay=self.subtitle_sync.value(),
+                    external_subtitle=str(self.external_subtitle) if self.external_subtitle else None)
+        self.media_settings.setValue('play/files/' + key, json.dumps(data))
+        self.media_settings.sync()
+
+    def _restore_preferences(self):
+        data = self.pending_resume
+        self.pending_resume = None
+        self.speed.setCurrentIndex(max(0, self.speed.findData(data.get('speed', 1))))
+        self.aspect.setCurrentIndex(data.get('aspect', 0))
+        self.player.set_rate(self.speed.currentData())
+        self.player.video_set_aspect_ratio(self.aspect.currentData())
+        self.audio_sync.setValue(data.get('audio_delay', 0))
+        self.subtitle_sync.setValue(data.get('subtitle_delay', 0))
+        self.player.audio_set_delay(self.audio_sync.value() * 1000)
+        self.player.video_set_spu_delay(self.subtitle_sync.value() * 1000)
+        external = data.get('external_subtitle')
+        if external and Path(external).is_file():
+            path = Path(external).resolve()
+            if self.player.add_slave(self.vlc.MediaSlaveType.subtitle, path.as_uri(), True) == 0:
+                self.external_subtitle = path
+        for combo, key in ((self.audio, 'audio'), (self.subtitles, 'subtitles')):
+            index = combo.findData(data.get(key))
+            if index >= 0:
+                combo.setCurrentIndex(index)
+        if data.get('position', 0) and self.player.is_seekable():
+            self.player.set_time(min(data['position'], self.player.get_length()))
+
+    def _advanced_controls(self, layout):
+        form = QFormLayout()
+        self.shuffle = QCheckBox('Shuffle next track')
+        form.addRow('Queue', self.shuffle)
+        title = QLabel('Navigation & playback')
+        title.setObjectName('title'); form.addRow(title)
+        grid = QGridLayout()
+        for i, (label, callback) in enumerate((("Previous chapter", lambda: self.player.previous_chapter()),
+                                ("Next chapter", lambda: self.player.next_chapter()),
+                                ("Go to chapter", self._chapter),
+                                ("Next frame", lambda: self.player.next_frame()),
+                                ("Audio equalizer", self._equalizer),
+                                ("Subtitle appearance", self._subtitle_appearance),
+                                ("Video adjustments", self._video_adjustments),
+                                ("Keyboard shortcuts", self._shortcut_settings),
+                                ("A–B repeat", self._repeat),
+                                ("Sleep timer", self._sleep),
+                                ("Save screenshot", self._snapshot),
+                                ("Capture GIF clip", self._gif_capture),
+                                ("Mark / unmark favourite", self._favourite),
+                                ("Open favourite", self._open_favourite),
+                                ("Playback history", self._history))):
+            button = QPushButton(label)
+            button.clicked.connect(lambda checked=False, fn=callback: fn() if self.player is not None else None)
+            grid.addWidget(button, i // 2, i % 2)
+        form.addRow(grid)
+        layout.addLayout(form)
+
+    def _chapter(self):
+        count = self.player.get_chapter_count()
+        if count <= 0:
+            self.show_playback_notice('No chapters in this file'); return
+        chapter, ok = QInputDialog.getInt(self, 'Chapter navigation', 'Chapter number', max(1, self.player.get_chapter()+1), 1, count)
+        if ok: self.player.set_chapter(chapter-1)
+
+    def _favourite(self):
+        if self.active_path is None: return
+        favs = self.media_settings.value('play/favourites', [], type=list)
+        name = str(self.active_path)
+        if name in favs: favs.remove(name)
+        else: favs.append(name)
+        self.media_settings.setValue('play/favourites', favs)
+
+    def _open_favourite(self):
+        paths = [path for path in self.media_settings.value('play/favourites', [], type=list) if Path(path).is_file()]
+        if paths:
+            path, ok = QInputDialog.getItem(self, 'Favourites', 'Open media', paths, 0, False)
+            if ok: self.add_media([path])
+
+    def _subtitle_appearance(self):
+        dialog = QDialog(self); dialog.setWindowTitle('Subtitle appearance')
+        form = QFormLayout(dialog); fields = {}
+        for name, default in (('freetype-font', 'Arial'), ('freetype-fontsize', '24'), ('freetype-color', '16777215'), ('freetype-background-opacity', '128'), ('freetype-background-color', '0'), ('sub-margin', '20')):
+            field = QLineEdit(self.media_settings.value('play/subtitle/' + name, default)); fields[name] = field; form.addRow(name.replace('freetype-', '').replace('-', ' ').title(), field)
+        button = QPushButton('Save for next playback'); button.clicked.connect(dialog.accept); form.addRow(button)
+        if dialog.exec() == QDialog.Accepted:
+            for name, field in fields.items(): self.media_settings.setValue('play/subtitle/' + name, field.text())
+            self.show_playback_notice('Subtitle appearance applies when media is reopened')
+
+    def _video_adjustments(self):
+        dialog = QDialog(self); dialog.setWindowTitle('Video adjustments')
+        form = QFormLayout(dialog); controls = []
+        for label, option, scale, minimum, maximum in (('Brightness', 'Brightness', 100, 0, 200), ('Contrast', 'Contrast', 100, 0, 200), ('Saturation', 'Saturation', 100, 0, 300), ('Gamma', 'Gamma', 100, 1, 1000)):
+            setting = getattr(self.vlc.VideoAdjustOption, option); box = QSpinBox(); box.setRange(minimum, maximum); box.setValue(round(self.player.video_get_adjust_float(setting) * scale)); controls.append((box, setting, scale)); form.addRow(label, box)
+        zoom = QSpinBox(); zoom.setRange(0, 300); zoom.setValue(round(self.player.video_get_scale() * 100)); form.addRow('Zoom % (0 auto)', zoom)
+        crop = QLineEdit(self.player.video_get_crop_geometry() or ''); form.addRow('Crop (e.g. 16:9)', crop)
+        apply = QPushButton('Apply'); apply.clicked.connect(dialog.accept); form.addRow(apply)
+        if dialog.exec() == QDialog.Accepted:
+            self.player.video_set_adjust_int(self.vlc.VideoAdjustOption.Enable, 1)
+            for box, setting, scale in controls: self.player.video_set_adjust_float(setting, box.value() / scale)
+            self.player.video_set_scale(zoom.value() / 100); self.player.video_set_crop_geometry(crop.text() or None)
+
+    def preview_thumbnail(self, position):
+        if self.player is None or self.active_path is None or self.thumbnail_process.state() != QProcess.NotRunning: return
+        duration = self.player.get_length()
+        if duration <= 0: return
+        from converter import ffmpeg_binary
+        seconds = max(0, min(duration / 1000, duration * position / 1000000))
+        filename = str(Path(self.thumbnail_folder.name) / 'preview.png')
+        self.thumbnail_request = (self.active_path, filename, seconds)
+        self.thumbnail_process.start(ffmpeg_binary(), ['-hide_banner', '-loglevel', 'error', '-ss', str(seconds), '-i', str(self.active_path), '-frames:v', '1', '-vf', 'scale=192:-2', '-y', filename])
+
+    def _thumbnail_finished(self, result, status):
+        if result == 0 and self.thumbnail_request and self.thumbnail_request[0] == self.active_path:
+            _, filename, seconds = self.thumbnail_request
+            QToolTip.showText(QCursor.pos(), f'<img src="{Path(filename).as_uri()}"><br>{clock(round(seconds * 1000))}', self)
+
+    def _equalizer(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Audio equalizer')
+        form = QFormLayout(dialog)
+        bands = []
+        saved = json.loads(self.media_settings.value('play/equalizer', '[0,0,0,0,0,0,0,0,0,0]'))
+        for i, hz in enumerate((60, 170, 310, 600, 1000, 3000, 6000, 12000, 14000, 16000)):
+            band = QSpinBox(); band.setRange(-20, 20); band.setSuffix(' dB'); band.setValue(saved[i])
+            form.addRow(f'{hz} Hz', band); bands.append(band)
+        apply = QPushButton('Apply and save custom preset')
+        apply.clicked.connect(dialog.accept); form.addRow(apply)
+        if dialog.exec() == QDialog.Accepted:
+            values = [band.value() for band in bands]
+            self.media_settings.setValue('play/equalizer', json.dumps(values))
+            self._apply_equalizer(values)
+
+    def _apply_equalizer(self, values):
+        eq = self.vlc.AudioEqualizer()
+        for i, value in enumerate(values):
+            eq.set_amp_at_index(value, i)
+        self.player.set_equalizer(eq)
+
+    def _shortcut_settings(self):
+        dialog = QDialog(self); dialog.setWindowTitle('Playback shortcuts')
+        form = QFormLayout(dialog)
+        fields = {}
+        for key, label in (('space','Play / pause'), ('m','Mute'), ('f','Fullscreen'), ('c','Aspect'), ('v','Subtitles'), ('b','Audio'), ('h','Faster'), ('g','Slower'), ('up','Volume up'), ('down','Volume down'), ('left','Seek back'), ('right','Seek forward')):
+            field = QLineEdit(next((custom for custom, original in self.shortcuts.items() if original == key), key))
+            fields[key] = field; form.addRow(label, field)
+        apply = QPushButton('Save shortcuts'); apply.clicked.connect(dialog.accept); form.addRow(apply)
+        if dialog.exec() == QDialog.Accepted:
+            values = [field.text().strip().lower() for field in fields.values()]
+            if any(not value for value in values) or len(set(values)) != len(values):
+                QMessageBox.warning(self, 'Shortcuts', 'Enter unique non-empty keys.'); return
+            self.shortcuts = dict(zip(values, fields))
+            self.media_settings.setValue('play/shortcuts', json.dumps(self.shortcuts))
+
+    def _repeat(self):
+        if self.repeat_range:
+            self.repeat_range = None; self.show_playback_notice('A–B repeat off'); return
+        start, ok = QInputDialog.getInt(self, 'A–B repeat', 'Start (seconds)', max(0, self.player.get_time() // 1000), 0)
+        if ok:
+            end, ok = QInputDialog.getInt(self, 'A–B repeat', 'End (seconds)', start + 10, start + 1)
+            if ok:
+                self.repeat_range = (start * 1000, end * 1000); self.player.set_time(start * 1000)
+
+    def _sleep(self):
+        minutes, ok = QInputDialog.getInt(self, 'Sleep timer', 'Minutes (0 cancels)', 30, 0, 1440)
+        if ok: self.sleep_deadline = time.monotonic() + minutes * 60 if minutes else 0
+
+    def _snapshot(self):
+        filename, _ = QFileDialog.getSaveFileName(self, 'Save video frame', 'frame.png', 'PNG (*.png)')
+        if filename and self.player.video_take_snapshot(0, filename, 0, 0) != 0:
+            QMessageBox.warning(self, 'Snapshot', 'No video frame is available.')
+
+    def _gif_capture(self):
+        if self.active_path is None: return
+        seconds, ok = QInputDialog.getInt(self, 'GIF capture', 'Duration from current position (seconds)', 5, 1, 30)
+        if not ok: return
+        filename, _ = QFileDialog.getSaveFileName(self, 'Save GIF', 'clip.gif', 'GIF (*.gif)')
+        if not filename: return
+        from converter import ffmpeg_binary
+        job = QProcess(self)
+        job.finished.connect(lambda code, status: (QMessageBox.information(self,'GIF capture','Saved GIF') if code == 0 else QMessageBox.warning(self,'GIF capture','GIF encoding failed.'), job.deleteLater()))
+        job.start(ffmpeg_binary(), ['-hide_banner','-loglevel','error','-ss',str(max(0,self.player.get_time())/1000),'-i',str(self.active_path),'-t',str(seconds),'-vf','fps=12,scale=480:-2:flags=lanczos','-y',filename])
+
+    def _history(self):
+        self.media_settings.beginGroup('play/files')
+        paths = [json.loads(self.media_settings.value(key, '{}')).get('path') for key in self.media_settings.childKeys()]
+        self.media_settings.endGroup()
+        paths = [path for path in paths if path and Path(path).is_file()]
+        if paths:
+            path, ok = QInputDialog.getItem(self, 'Playback history', 'Open a recent file', paths, 0, False)
+            if ok: self.add_media([path])
 
     def _mute(self, muted):
         if self.player is not None:
@@ -509,9 +735,18 @@ class WatchIT(QMainWindow):
         if not path.is_file():
             self.statusBar().showMessage(f"File is no longer available: {path.name}")
             return
+        self._remember()
         self.index = index
+        self.active_path = path
+        self.external_subtitle = None
+        self.repeat_range = None
+        self.pending_resume = self._media_preferences(path)
         self.player.stop()
-        self.player.set_media(self.instance.media_new_path(str(path)))
+        media = self.instance.media_new_path(str(path))
+        for name in ('freetype-font', 'freetype-fontsize', 'freetype-color', 'freetype-background-opacity', 'freetype-background-color', 'sub-margin'):
+            value = self.media_settings.value('play/subtitle/' + name)
+            if value is not None: media.add_option(f':{name}={value}')
+        self.player.set_media(media)
         handle = int(self.surface.winId())
         if sys.platform == "win32":
             self.player.set_hwnd(handle)
@@ -542,6 +777,7 @@ class WatchIT(QMainWindow):
     def stop(self):
         if self.player is None:
             return
+        self._remember()
         self.player.stop()
         self.seek.setValue(0)
         self.time_label.setText("00:00:00 / 00:00:00")
@@ -553,7 +789,8 @@ class WatchIT(QMainWindow):
 
     def next(self):
         if self.files:
-            self._play((self.index + 1) % len(self.files))
+            choices = [i for i in range(len(self.files)) if i != self.index]
+            self._play(random.choice(choices) if self.shuffle.isChecked() and choices else (self.index + 1) % len(self.files))
 
     def fullscreen(self):
         self.exit_pip()
@@ -667,6 +904,10 @@ class WatchIT(QMainWindow):
 
     def playback_shortcut(self, key):
         key = key.lower().replace('arrow', '')
+        if key in self.shortcuts:
+            key = self.shortcuts[key]
+        elif key in self.shortcuts.values():
+            return False
         if key not in ('c','a','h','g','up','down'):
             self.controls_activity()
         if key in ('f','f11'):self.fullscreen()
@@ -789,6 +1030,7 @@ class WatchIT(QMainWindow):
                 QMessageBox.warning(self, "Play", "Could not attach subtitles. Check that the file is available and try a valid SRT, ASS or VTT file while a video is open.")
                 return
             self.statusBar().showMessage(f"Loading subtitles: {path.name}", 3000)
+            self.external_subtitle = path
             QTimer.singleShot(300, self._tracks)
 
     def _refresh(self):
@@ -807,10 +1049,21 @@ class WatchIT(QMainWindow):
             self.statusBar().showMessage("Could not play this file. It may be damaged or use an unsupported codec.")
         duration = self.player.get_length()
         elapsed = self.player.get_time()
+        if state == self.vlc.State.Playing and duration > 0 and self.pending_resume is not None:
+            self._restore_preferences()
+        if state in (self.vlc.State.Playing, getattr(self.vlc.State, 'Paused', None)) and time.monotonic() - self.last_saved > 5:
+            self._remember()
+            self.last_saved = time.monotonic()
+        if self.repeat_range and state == self.vlc.State.Playing and elapsed >= self.repeat_range[1]:
+            self.player.set_time(self.repeat_range[0])
+        if self.sleep_deadline and time.monotonic() >= self.sleep_deadline:
+            self.sleep_deadline = 0
+            self.stop()
         self.time_label.setText(f"{clock(elapsed)} / {clock(duration)}")
         if duration > 0 and not self.seeking:
             self.seek.setValue(max(0, min(1000, int(elapsed * 1000 / duration))))
         if changed and state == self.vlc.State.Ended:
+            self._remember(finished=True)
             if self.loop.isChecked():
                 self._play(self.index)
             elif self.index + 1 < len(self.files):
@@ -828,7 +1081,10 @@ class WatchIT(QMainWindow):
         self.options_scroll.hide()
         self.options_toggle.setChecked(False)
         self.timer.stop()
+        if self.thumbnail_process.state() != QProcess.NotRunning:
+            self.thumbnail_process.kill(); self.thumbnail_process.waitForFinished(1000)
         if self.player is not None:
+            self._remember()
             self.player.stop()
         super().closeEvent(event)
 

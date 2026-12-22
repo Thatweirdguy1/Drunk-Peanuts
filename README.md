@@ -1,5 +1,17 @@
 # Drunk Peanuts
 
+## Play & Writer — next-release development
+
+The upcoming release extends the local playback and screenwriting workspaces. Development builds include per-file playback settings, chapter controls, an equalizer, scene reordering, revision comparison, project JSON and additional writing tools. These features are being validated before packaging.
+
+| Play · playback inspector | Writer · screenplay workspace |
+| --- | --- |
+| ![Development playback settings](docs/play-upgrades-development.png) | ![Development Writer with a fictional sample script](docs/writer-upgrades-development.png) |
+
+[Stitch desktop concepts](https://stitch.withgoogle.com/projects/11149927256888480804) · [Editable Figma design](https://www.figma.com/design/ndL8t4SGHu25HmLtNOc9e5)
+
+Writer accepts native text insertion and paste, including the insertion mechanism used by [Wispr Flow](https://wisprflow.ai/features). Focus the draft editor before dictating. The clipboard-insertion regression is covered locally; live microphone dictation still requires verification with Wispr Flow running.
+
 **0.33.6:** compact icon controls for speed, audio and subtitles, with a slim transport bar and cursor auto-hide. Volume, speed and aspect-ratio shortcuts display a brief top-right notification.
 
 **0.33.4 subtitle fix:** external captions use VLC's supported loading API. Local paths with spaces, Unicode or `#` are encoded correctly, and the subtitle menu updates when VLC adds the track. SRT and VTT loading, including paused playback and V-key cycling, were checked with real playback.

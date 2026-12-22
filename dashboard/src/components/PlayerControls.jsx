@@ -202,7 +202,8 @@ export default function PlayerControls({
             min="0"
             max="1000"
             value={scrub ?? state.seek ?? 0}
-            onChange={(e) => setScrub(Number(e.target.value))}
+            onChange={(e) => {setScrub(Number(e.target.value)); command('thumbnail', e.target.value);}}
+            onPointerMove={(e) => {const box = e.currentTarget.getBoundingClientRect(); command('thumbnail', Math.round(1000 * Math.max(0, Math.min(1, (e.clientX-box.left)/box.width))));}}
             onPointerUp={(e) => {
               command("seek", e.currentTarget.value);
               setScrub(null);

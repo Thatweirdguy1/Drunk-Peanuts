@@ -158,6 +158,7 @@ PATHS = {
 }
 
 NAMES = {
+    "Writing mode": "settings", "Scene cards": "map", "Characters": "find", "Revisions": "save", "Project JSON": "import", "Production breakdown": "export",
     "New": "new", "Open": "open", "Save": "save", "Save as": "save-as", "PDF": "export", "PNG": "export", "Export": "export",
     "Undo": "undo", "Redo": "redo", "Cut": "cut", "Copy": "copy", "Paste": "paste", "Bold": "bold", "Italic": "italic", "Underline": "underline", "B": "bold", "I": "italic", "U": "underline", "Bullets": "bullets",
     "Align left": "left", "Align center": "center", "Align right": "right", "Add row": "row", "Add column": "column", "Calculate selected": "calculate", "Add slide": "slide", "Delete slide": "delete", "Pen color": "color", "Eraser": "eraser", "Clear": "delete",

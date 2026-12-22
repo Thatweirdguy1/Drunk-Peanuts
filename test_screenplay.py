@@ -39,6 +39,26 @@ CUT TO:
 
 
 class ScreenplayTest(unittest.TestCase):
+    def test_dictation_paste_and_multiline_format(self):
+        from PySide6.QtCore import QMimeData
+        from PySide6.QtGui import QTextCursor
+        QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as folder:
+            with patch('screenwriter.QMessageBox.question', return_value=QMessageBox.No):
+                window = ScreenwriterWindow()
+            window.autosave = Path(folder) / 'draft.fountain'
+            try:
+                window.editor.setPlainText('alice\nbob')
+                cursor = window.editor.textCursor(); cursor.select(QTextCursor.Document); window.editor.setTextCursor(cursor)
+                window._apply_element(2)
+                self.assertEqual(window.editor.toPlainText(), '@ALICE\n@BOB')
+                window.editor.forward_only = True; window.editor.locked_prefix = '@ALICE'
+                cursor = window.editor.textCursor(); cursor.movePosition(QTextCursor.Start); window.editor.setTextCursor(cursor)
+                mime = QMimeData(); mime.setText('\nHello from dictation.'); window.editor.insertFromMimeData(mime)
+                self.assertTrue(window.editor.toPlainText().endswith('Hello from dictation.'))
+                self.assertTrue(window.editor.toPlainText().startswith('@ALICE'))
+            finally:
+                window.editor.document().setModified(False); window.close()
     def test_import_script_over_20_mb(self):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "large.fountain"

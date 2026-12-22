@@ -349,7 +349,7 @@ def to_markdown(source: str) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def to_pdf(source: str, target: Path, layout_fdx: bytes | None = None) -> None:
+def to_pdf(source: str, target, layout_fdx: bytes | None = None) -> int:
     title, elements = parse_fountain(source)
     width, height = letter
     layout = None
@@ -373,7 +373,7 @@ def to_pdf(source: str, target: Path, layout_fdx: bytes | None = None) -> None:
             height = 72 * number(size.get("Height"), height / 72, 5, 20)
     top_margin = number(layout.get("TopMargin") if layout is not None else None, 72, 18, 216)
     bottom_margin = number(layout.get("BottomMargin") if layout is not None else None, 72, 18, 216)
-    document = canvas.Canvas(str(target), pagesize=(width, height), pageCompression=1)
+    document = canvas.Canvas(str(target) if isinstance(target, Path) else target, pagesize=(width, height), pageCompression=1)
     document.setTitle(title.get("title", "Screenplay"))
     if title:
         document.setFont("Courier-Bold", 12)
@@ -485,6 +485,7 @@ def to_pdf(source: str, target: Path, layout_fdx: bytes | None = None) -> None:
                     new_page()
         draw_block(item)
     document.save()
+    return page
 
 
 EXPORTS = {".fountain": lambda text: text, ".fdx": to_fdx, ".txt": plain_text,

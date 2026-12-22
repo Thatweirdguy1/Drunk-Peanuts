@@ -172,6 +172,8 @@ class WorkspaceBridge(QObject):
                 elif key == 'volume':w.volume.setValue(max(0,min(200,int(value))))
                 elif key == 'seek' and w.player is not None:
                     w.seek.setValue(max(0,min(1000,int(value))));w._seek()
+                elif key == 'thumbnail' and w.player is not None:
+                    w.preview_thumbnail(max(0,min(1000,int(value))))
                 elif key == 'select' and 0 <= int(value) < len(w.files):
                     self.selection=int(value);w.playlist.setCurrentRow(self.selection)
                 elif key == 'playItem' and 0 <= int(value) < len(w.files):w._play(int(value))
