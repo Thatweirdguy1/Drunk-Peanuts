@@ -108,6 +108,7 @@ class WorkspaceBridge(QObject):
                          fullscreen=w.isFullScreen(), ready=player is not None)
             def choices(combo):return [dict(id=combo.itemData(i),label=combo.itemText(i)) for i in range(combo.count())]
             state.update(controlsVisible=w.controls_visible,bottomControls=w.bottom_controls,
+                         playbackShortcuts=list(w.shortcuts),
                          playbackNotice=w.playback_notice if time.monotonic() < w.playback_notice_until else "",
                          speed=w.speed.currentData(),speeds=choices(w.speed),audio=w.audio.currentData(),audioTracks=choices(w.audio),
                          subtitles=w.subtitles.currentData(),subtitleTracks=choices(w.subtitles))

@@ -15,6 +15,20 @@ from PySide6.QtCore import Qt, QSettings
 
 
 class WatchITTest(unittest.TestCase):
+    def test_new_media_has_no_delayed_default_restore(self):
+        QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as folder:
+            settings=QSettings(str(Path(folder)/'play.ini'),QSettings.IniFormat)
+            with patch('watchit.QSettings',return_value=settings):
+                window=WatchIT(engine=(MagicMock(),MagicMock(),MagicMock()));window.timer.stop()
+                try:
+                    clip=Path(folder)/'new.mp4';clip.touch();window.files=[clip]
+                    window._play(0)
+                    window.speed.setCurrentIndex(window.speed.findData(1.5))
+                    self.assertIsNone(window.pending_resume)
+                    self.assertEqual(window.speed.currentData(),1.5)
+                finally:window.close()
+
     def test_per_file_resume_is_saved_and_restored(self):
         app = QApplication.instance() or QApplication([])
         player, vlc = MagicMock(), MagicMock()

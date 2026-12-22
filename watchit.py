@@ -401,12 +401,14 @@ class WatchIT(QMainWindow):
     def _restore_preferences(self):
         data = self.pending_resume
         self.pending_resume = None
-        self.speed.setCurrentIndex(max(0, self.speed.findData(data.get('speed', 1))))
-        self.aspect.setCurrentIndex(data.get('aspect', 0))
+        if 'speed' in data:
+            index = self.speed.findData(data['speed'])
+            if index >= 0: self.speed.setCurrentIndex(index)
+        if 'aspect' in data: self.aspect.setCurrentIndex(data['aspect'])
         self.player.set_rate(self.speed.currentData())
         self.player.video_set_aspect_ratio(self.aspect.currentData())
-        self.audio_sync.setValue(data.get('audio_delay', 0))
-        self.subtitle_sync.setValue(data.get('subtitle_delay', 0))
+        if 'audio_delay' in data: self.audio_sync.setValue(data['audio_delay'])
+        if 'subtitle_delay' in data: self.subtitle_sync.setValue(data['subtitle_delay'])
         self.player.audio_set_delay(self.audio_sync.value() * 1000)
         self.player.video_set_spu_delay(self.subtitle_sync.value() * 1000)
         external = data.get('external_subtitle')
@@ -752,7 +754,14 @@ class WatchIT(QMainWindow):
         self.active_path = path
         self.external_subtitle = None
         self.repeat_range = None
-        self.pending_resume = self._media_preferences(path)
+        preferences = self._media_preferences(path)
+        if 'speed' in preferences:
+            index = self.speed.findData(preferences.pop('speed'))
+            if index >= 0: self.speed.setCurrentIndex(index)
+        if 'aspect' in preferences: self.aspect.setCurrentIndex(preferences.pop('aspect'))
+        if 'audio_delay' in preferences: self.audio_sync.setValue(preferences.pop('audio_delay'))
+        if 'subtitle_delay' in preferences: self.subtitle_sync.setValue(preferences.pop('subtitle_delay'))
+        self.pending_resume = preferences or None
         self.player.stop()
         media = self.instance.media_new_path(str(path))
         rotation = self.media_settings.value('play/rotation','0')

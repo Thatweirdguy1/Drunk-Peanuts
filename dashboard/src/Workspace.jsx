@@ -299,14 +299,15 @@ export default function Workspace() {
         bridge.command(JSON.stringify({key:"activity"}));
         return;
       }
-      if (["f", "f11", "escape", " ", "m", "c", "a", "v", "b", "h", "g", "arrowup", "arrowdown", "arrowright", "arrowleft"].includes(event.key.toLowerCase())) {
+      const key = event.key.toLowerCase().replace(/^arrow/, '');
+      if (["f", "f11", "escape", " ", "m", "c", "a", "v", "b", "h", "g", "up", "down", "right", "left", ...(state.playbackShortcuts || [])].includes(key)) {
         event.preventDefault();
         bridge.command(JSON.stringify({key:"shortcut",value:event.key}));
       } else bridge.command(JSON.stringify({key:"activity"}));
     };
     document.addEventListener("keydown", activity);
     return () => document.removeEventListener("keydown", activity);
-  }, [bridge]);
+  }, [bridge, state.playbackShortcuts]);
   const command = (key, value = null) => {
     if (bridge) bridge.command(JSON.stringify({ key, value }));
     else

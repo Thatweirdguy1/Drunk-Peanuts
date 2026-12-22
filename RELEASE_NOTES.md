@@ -1,3 +1,7 @@
+# 0.34.1 — Play startup and custom keyboard shortcuts
+
+Apply saved speed and aspect preferences immediately when opening a file and avoid resetting newly selected playback controls during delayed track initialization. Route customized keys from the embedded workspace to the native player. Includes the 0.34.0 feature expansion below.
+
 # 0.34.0 — Play and Writer expansion
 
 Play adds local per-file resume and preferences, timeline previews, custom equalizer settings, shortcuts, chapters, subtitle styling, frame/GIF capture, video adjustments, favourites, A–B repeat and sleep timer. Writer adds planning tools, character profiles and shared-scene relationships, revision snapshots and comparison, dialogue/production exports, scene cards, writing modes, project JSON and focus timers. Suite preferences include themes, keyboard command customization, restoration, history management and release checks with checksum-verified Windows installer downloads.
