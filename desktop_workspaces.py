@@ -5,9 +5,9 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRect, Qt, QTimer, QUrl, Signal, Slot, QSettings
-from PySide6.QtGui import QColor, QRegion
+from PySide6.QtGui import QColor, QRegion, QAction, QKeySequence
 from PySide6.QtWidgets import (QDockWidget, QMainWindow, QMessageBox, QToolBar,
-                               QVBoxLayout, QWidget, QWidgetAction)
+                               QVBoxLayout, QWidget, QWidgetAction, QInputDialog, QKeySequenceEdit, QDialog, QPushButton)
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -39,11 +39,35 @@ class WorkspaceBridge(QObject):
         for bar in window.findChildren(QToolBar, options=Qt.FindDirectChildrenOnly):
             collect(bar, 'Tools')
             bar.hide()
+        if tool != 'play':
+            shortcut = QAction('Customize shortcuts',window)
+            shortcut.triggered.connect(self.customize_shortcut)
+            self.actions.append(shortcut); self.groups.append('Preferences'); window.addAction(shortcut)
+            settings = QSettings()
+            for action in self.actions[:-1]:
+                saved = settings.value(f'suite/shortcuts/{tool}/{action.text()}')
+                if saved is not None: action.setShortcut(QKeySequence(saved))
         window.menuBar().hide()
         window.statusBar().hide()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.publish)
         self.timer.start(350)
+
+    def customize_shortcut(self):
+        actions = [action for action in self.actions if action.text() and action.text() != 'Customize shortcuts']
+        labels = [action.text().replace('&','') for action in actions]
+        if not labels: return
+        name, ok = QInputDialog.getItem(self.window,'Shortcuts','Choose command',labels,0,False)
+        if not ok: return
+        action = actions[labels.index(name)]
+        dialog = QDialog(self.window); dialog.setWindowTitle('Shortcut · '+name)
+        layout = QVBoxLayout(dialog); editor = QKeySequenceEdit(action.shortcut()); layout.addWidget(editor)
+        save=QPushButton('Save shortcut'); save.clicked.connect(dialog.accept); layout.addWidget(save)
+        if dialog.exec() == QDialog.Accepted:
+            key=editor.keySequence()
+            if not key.isEmpty() and any(other is not action and other.shortcut()==key for other in self.window.actions()):
+                QMessageBox.warning(self.window,'Shortcut in use','Choose a different keyboard shortcut.'); return
+            action.setShortcut(key); QSettings().setValue(f'suite/shortcuts/{self.tool}/{action.text()}',key.toString())
 
     def state(self):
         w, tool = self.window, self.tool
@@ -58,6 +82,8 @@ class WorkspaceBridge(QObject):
                                    enabled=a.isEnabled(), checked=a.isCheckable() and a.isChecked(),
                                    shortcut=a.shortcut().toString()) for i,a in enumerate(self.actions)],
                      docks=bool(self.host.findChildren(QDockWidget)), items=[], current=-1)
+        theme = QSettings().value('suite/theme','Original')
+        state['theme'] = theme if theme in ('Original','Graphite','Forest') else 'Original'
         if tool == 'pages':
             state.update(font=w.font_family.currentText(), size=w.font_size.value(), words=len(w.editor.toPlainText().split()))
         if tool == 'tables':state.update(address=w.cell_address.text(), formula=w.formula.text())
@@ -172,6 +198,8 @@ class WorkspaceBridge(QObject):
                 elif key == 'volume':w.volume.setValue(max(0,min(200,int(value))))
                 elif key == 'seek' and w.player is not None:
                     w.seek.setValue(max(0,min(1000,int(value))));w._seek()
+                elif key == 'thumbnail' and w.player is not None:
+                    w.preview_thumbnail(max(0,min(1000,int(value))))
                 elif key == 'select' and 0 <= int(value) < len(w.files):
                     self.selection=int(value);w.playlist.setCurrentRow(self.selection)
                 elif key == 'playItem' and 0 <= int(value) < len(w.files):w._play(int(value))

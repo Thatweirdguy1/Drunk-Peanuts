@@ -40,6 +40,7 @@ export default function App() {
           const state = JSON.parse(payload);
           setFiles(state.files);
           setStatus(state.status);
+          document.documentElement.dataset.theme = state.theme || 'Original';
         });
         setBridge(native);
         native.ready();
@@ -136,6 +137,7 @@ export default function App() {
                 Free. Offline. Yours.
               </span>
               <span className="h-4 w-px bg-line" />
+              {bridge && <button className="workspace-button" onClick={() => bridge.preferences()}>Preferences</button>}
               <button
                 onClick={() => choose("open")}
                 className="flex items-center gap-2 rounded-md py-2 text-xs hover:text-purple-light"

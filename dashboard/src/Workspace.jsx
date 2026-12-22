@@ -263,7 +263,7 @@ export default function Workspace() {
     script.onload = () =>
       new window.QWebChannel(window.qt.webChannelTransport, (channel) => {
         const native = channel.objects.workspace;
-        native.stateChanged.connect((payload) => setState(JSON.parse(payload)));
+        native.stateChanged.connect((payload) => {const next=JSON.parse(payload);document.documentElement.dataset.theme=next.theme || 'Original';setState(next);});
         setBridge(native);
         native.ready();
       });

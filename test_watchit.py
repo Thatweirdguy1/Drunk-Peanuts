@@ -15,6 +15,32 @@ from PySide6.QtCore import Qt, QSettings
 
 
 class WatchITTest(unittest.TestCase):
+    def test_per_file_resume_is_saved_and_restored(self):
+        app = QApplication.instance() or QApplication([])
+        player, vlc = MagicMock(), MagicMock()
+        with tempfile.TemporaryDirectory() as folder:
+            settings = QSettings(str(Path(folder) / 'play.ini'), QSettings.IniFormat)
+            with patch('watchit.QSettings', return_value=settings):
+                window = WatchIT(engine=(vlc, MagicMock(), player))
+                window.timer.stop()
+                try:
+                    path = Path(folder) / 'clip.mp4'
+                    window.active_path = path
+                    player.get_state.return_value = vlc.State.Playing
+                    player.get_time.return_value = 12345
+                    player.get_length.return_value = 50000
+                    window.speed.setCurrentIndex(window.speed.findData(1.5))
+                    window._remember()
+                    window.pending_resume = window._media_preferences(path)
+                    self.assertEqual(window.pending_resume['position'], 12345)
+                    window._restore_preferences()
+                    player.set_time.assert_called_with(12345)
+                    self.assertEqual(window.speed.currentData(), 1.5)
+                    window._remember(finished=True)
+                    self.assertEqual(window._media_preferences(path)['position'], 0)
+                finally:
+                    window.close()
+
     def test_external_subtitles_use_encoded_uri_and_zero_means_success(self):
         app=QApplication.instance() or QApplication([])
         player=MagicMock();vlc=MagicMock();window=WatchIT(engine=(vlc,MagicMock(),player));window.timer.stop();window.index=0

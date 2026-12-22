@@ -3,9 +3,9 @@
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QEvent, Qt, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QEvent, Qt, QUrl, Signal, Slot, QSettings
 from PySide6.QtGui import QAction, QColor
-from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QStackedWidget, QToolBar
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QStackedWidget, QToolBar, QInputDialog
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineProfile,
                                     QWebEngineSettings, QWebEngineUrlRequestInterceptor)
@@ -59,7 +59,8 @@ class DashboardBridge(QObject):
                          if path.suffix.lower() in extensions), 'convert')
             files.append({'id': name, 'name': path.name, 'size': f'{size / 1048576:.1f} MB',
                           'tool': tool, 'modified': 'Recently opened'})
-        self.stateChanged.emit(json.dumps({'files': files, 'status': self.message}))
+        theme = QSettings().value('suite/theme','Original')
+        self.stateChanged.emit(json.dumps({'files': files, 'status': self.message, 'theme': theme if theme in ('Original','Graphite','Forest') else 'Original'}))
 
     def remember(self, paths):
         names = [str(path.resolve()) for path in paths if path.is_file()]
@@ -70,11 +71,45 @@ class DashboardBridge(QObject):
     @Slot()
     def ready(self):
         self._publish()
+        if not getattr(self,'restored',False):
+            self.restored = True
+            if self.owner.settings.value('suite/restore_workspace',False,type=bool):
+                tool=self.owner.settings.value('suite/last_workspace','home')
+                if tool in set(WORKSPACES)|{'writer','play'}: self.launch(tool)
 
     @Slot()
     def clearRecent(self):
         self.recent = []
         self.owner.settings.setValue('dashboard/recent', [])
+        self._publish()
+
+    @Slot()
+    def preferences(self):
+        choice, ok = QInputDialog.getItem(self.owner,'Suite preferences','Choose an option',['Theme','Restore most recent file','Restore last workspace at startup','Clear playback history / cache','Check for updates','Automatic update checks'],0,False)
+        if not ok: return
+        settings = QSettings()
+        if choice == 'Theme':
+            themes = ['Original','Graphite','Forest']
+            theme, ok = QInputDialog.getItem(self.owner,'Suite theme','Appearance',(themes),themes.index(settings.value('suite/theme','Original')) if settings.value('suite/theme','Original') in themes else 0,False)
+            if ok:
+                settings.setValue('suite/theme',theme)
+                self.owner._theme()
+                for window in (self.owner.watchit,self.owner.screenwriter,*self.owner.workspaces.values()):
+                    if window is not None and hasattr(window,'_theme'): window._theme()
+                self.message = 'Theme saved. Reopen workspace chrome if needed.'
+        elif choice == 'Restore most recent file' and self.recent:
+            self.openRecent(self.recent[0])
+        elif choice == 'Restore last workspace at startup':
+            enabled = QMessageBox.question(self.owner,'Workspace restoration','Restore the last opened workspace when Drunk Peanuts starts?') == QMessageBox.Yes
+            self.owner.settings.setValue('suite/restore_workspace',enabled)
+        elif choice == 'Clear playback history / cache':
+            if QMessageBox.question(self.owner,'Clear playback data','Clear saved playback positions and track preferences?') == QMessageBox.Yes:
+                settings.remove('play/files'); settings.sync(); self.message = 'Playback history cleared.'
+        elif choice == 'Check for updates':
+            self.owner.check_updates(manual=True)
+        elif choice == 'Automatic update checks':
+            enabled = QMessageBox.question(self.owner,'Update checks','Check the official GitHub release automatically at application launch?') == QMessageBox.Yes
+            self.owner.settings.setValue('suite/check_updates',enabled)
         self._publish()
 
     @Slot(str)
@@ -90,6 +125,7 @@ class DashboardBridge(QObject):
                 self.owner._watchit()
             else:
                 raise ValueError('Choose a tool from the workspace navigation.')
+            self.owner.settings.setValue('suite/last_workspace',tool)
         except Exception as error:
             self._error(error)
 

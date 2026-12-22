@@ -25,7 +25,7 @@ from converter import (available_formats, compress, convert, edit_image, extract
                        trim_media, zip_entries, pdfium_guard)
 from office_pdf import LEGACY_FORMATS, LIBREOFFICE_FORMATS, available_engines, resolve_engine
 
-VERSION = "0.33.6"
+VERSION = "0.34.0"
 
 
 def numbered_target(folder: Path, stem: str, suffix: str, reserved: set[str], pages: int = 1) -> Path:
@@ -267,6 +267,8 @@ class Window(QMainWindow):
         self.screenwriter = None
         self.watchit = None
         self.watchit_loader = None
+        self.update_check = None
+        self.update_download = None
         self.pending_media = []
         self.workspaces = {}
         self.last_error = ""
@@ -276,6 +278,20 @@ class Window(QMainWindow):
         self._theme()
         self._refresh_formats()
         QApplication.instance().styleHints().colorSchemeChanged.connect(self._theme)
+
+    def check_updates(self, manual=False):
+        from suite_updates import ReleaseCheck, install_update
+        if self.update_check is not None: return
+        check = ReleaseCheck(VERSION,self)
+        self.update_check = check
+        def result(version):
+            if version: install_update(self,version)
+            elif manual: QMessageBox.information(self,'Updates','You are using the latest release.')
+        check.found.connect(result)
+        if manual: check.failed.connect(lambda error: QMessageBox.warning(self,'Update check',error))
+        check.finished.connect(lambda: setattr(self,'update_check',None))
+        check.finished.connect(check.deleteLater)
+        check.start()
 
     def _build(self):
         root = QWidget()
@@ -1245,7 +1261,7 @@ class Window(QMainWindow):
 
     def closeEvent(self, event):
         if ((self.worker and self.worker.isRunning()) or self.preview_worker is not None
-                or self.watchit_loader is not None):
+                or self.watchit_loader is not None or self.update_check is not None or self.update_download is not None):
             self.status.setText("Please wait for the current operation to finish before closing.")
             event.ignore()
             return
@@ -1390,6 +1406,8 @@ def main():
     except (ImportError, FileNotFoundError) as error:
         window.status.setText(f"Home unavailable: {error}. Native tools are ready.")
     if not sys.argv[1:]:window.show()
+    if not sys.argv[1:] and getattr(sys,'frozen',False) and window.settings.value('suite/check_updates',True,type=bool):
+        QTimer.singleShot(5000,window.check_updates)
     QTimer.singleShot(0, lambda: window.open_arguments(sys.argv[1:]))
     sys.exit(app.exec())
 

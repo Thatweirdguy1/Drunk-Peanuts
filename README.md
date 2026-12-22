@@ -1,5 +1,17 @@
 # Drunk Peanuts
 
+## Play & Writer — 0.34.0
+
+The 0.34.0 source extends local playback and screenwriting with per-file playback settings, chapter controls, an equalizer, scene reordering, revision comparison, project JSON, additional writing tools and suite-wide preferences. See the [release notes](RELEASE_NOTES.md) for capability limits and verification details.
+
+| Play · playback inspector | Writer · screenplay workspace |
+| --- | --- |
+| ![Playback settings in the development build](docs/play-upgrades-development.png) | ![Writer with a fictional sample script in the development build](docs/writer-upgrades-development.png) |
+
+[Stitch desktop concepts](https://stitch.withgoogle.com/projects/11149927256888480804) · [Editable Figma design](https://www.figma.com/design/ndL8t4SGHu25HmLtNOc9e5)
+
+Writer accepts native text insertion and paste, including the insertion mechanism used by [Wispr Flow](https://wisprflow.ai/features). Focus the draft editor before dictating. The clipboard-insertion regression is covered locally; live microphone dictation still requires verification with Wispr Flow running.
+
 **0.33.6:** compact icon controls for speed, audio and subtitles, with a slim transport bar and cursor auto-hide. Volume, speed and aspect-ratio shortcuts display a brief top-right notification.
 
 **0.33.4 subtitle fix:** external captions use VLC's supported loading API. Local paths with spaces, Unicode or `#` are encoded correctly, and the subtitle menu updates when VLC adds the track. SRT and VTT loading, including paused playback and V-key cycling, were checked with real playback.
@@ -64,7 +76,7 @@ Get the app from the [latest release](https://github.com/Thatweirdguy1/Drunk-Pea
 
 | Platform | Download | How to open |
 | --- | --- | --- |
-| **Windows x64 — installer** | [Drunk Peanuts Setup](https://github.com/Thatweirdguy1/Drunk-Peanuts/releases/latest/download/DrunkPeanuts-0.33.6-Setup.exe) | Run Setup, then use **Drunk Peanuts on your Desktop or Start menu**. Installs for your user, with an uninstaller and Office and media-file registration. |
+| **Windows x64 — installer** | [Drunk Peanuts Setup](https://github.com/Thatweirdguy1/Drunk-Peanuts/releases/latest) | Run the versioned Setup file, then use **Drunk Peanuts on your Desktop or Start menu**. Installs for your user, with an uninstaller and Office and media-file registration. |
 | Windows x64 — portable | [Portable ZIP](https://github.com/Thatweirdguy1/Drunk-Peanuts/releases/latest/download/DrunkPeanuts-Windows-x64.zip) | Extract the entire folder and open `LocalFileConverter.exe`. Keep the bundled files together. Use the installer for Desktop/Start menu integration. |
 | macOS — Apple Silicon | [Apple Silicon ZIP](https://github.com/Thatweirdguy1/Drunk-Peanuts/releases/latest/download/DrunkPeanuts-macOS-Apple-Silicon.zip) | Extract and open `DrunkPeanuts.app`. |
 | macOS — Intel | [Intel ZIP](https://github.com/Thatweirdguy1/Drunk-Peanuts/releases/latest/download/DrunkPeanuts-macOS-Intel.zip) | Extract and open `DrunkPeanuts.app`. |
