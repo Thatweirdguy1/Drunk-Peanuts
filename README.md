@@ -12,7 +12,7 @@ A free, local desktop converter and creative suite for Windows and macOS. Conver
 
 ## Play & Writer — 0.34.1
 
-The 0.34 release extends local playback and screenwriting with per-file playback settings, chapter controls, an equalizer, scene reordering, revision comparison, project JSON, additional writing tools and suite-wide preferences. See the [release notes](RELEASE_NOTES.md) for capability limits and verification details.
+The 0.34 release extends local playback and screenwriting with per-file playback settings, chapter controls, an equalizer, scene reordering, revision comparison, project JSON, additional writing tools and suite-wide preferences. See the [Play and Writer guide](docs/PLAY_WRITER_034.md) and [release notes](RELEASE_NOTES.md) for usage, capability limits and verification details.
 
 | Play · playback inspector | Writer · screenplay workspace |
 | --- | --- |
