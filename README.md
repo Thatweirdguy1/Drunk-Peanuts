@@ -10,6 +10,14 @@ A free, local desktop converter and creative suite for Windows and macOS. Conver
 
 [Download](#download) · [Workspaces](#creative-workspaces) · [Play](#play) · [Writer](#writers-drafts) · [Privacy](#privacy-and-security)
 
+## Writer — 0.35.0
+
+Writer adds a visual character relationship map, editable relationship labels, project-native JSON save/open, shooting schedules, location grouping, production CSV export, page settings and improved writing modes and forward-writing recovery. Live Wispr Flow dictation was verified with an isolated draft on Windows.
+
+| Character relationships | Shooting schedule |
+| --- | --- |
+| ![Character map with sample cast](docs/writer-relationships-035.png) | ![Editable schedule with fictional scenes](docs/writer-schedule-035.png) |
+
 ## Play & Writer — 0.34.1
 
 The 0.34 release extends local playback and screenwriting with per-file playback settings, chapter controls, an equalizer, scene reordering, revision comparison, project JSON, additional writing tools and suite-wide preferences. See the [Play and Writer guide](docs/PLAY_WRITER_034.md) and [release notes](RELEASE_NOTES.md) for usage, capability limits and verification details.
@@ -26,7 +34,7 @@ The 0.34 release extends local playback and screenwriting with per-file playback
 | Equalizer, sync and subtitle appearance | Revision comparison and rotating local backups | Recent files and workspace restoration |
 | Timeline previews, frame/GIF capture, video adjustments | JSON projects, dialogue exports, shot notes and basic schedules | Update checks and verified Windows installer download |
 
-Writer accepts native text insertion and paste, including the insertion mechanism used by [Wispr Flow](https://wisprflow.ai/features). Focus the draft editor before dictating. The clipboard-insertion regression is covered locally; live microphone dictation still requires verification with Wispr Flow running.
+Writer accepts native text insertion and paste, including the insertion mechanism used by [Wispr Flow](https://wisprflow.ai/features). Focus the draft editor before dictating. The clipboard-insertion regression is covered locally; live Windows dictation was subsequently confirmed for 0.35.0.
 
 <details>
 <summary>Recent Play improvements (0.33.x)</summary>

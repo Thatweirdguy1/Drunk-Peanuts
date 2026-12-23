@@ -22,7 +22,7 @@ Use **Commands** in the workspace header to access Scene cards, Characters, Beat
 
 ## Dictation and suite preferences
 
-Click into Writer's editable draft surface before starting Wispr Flow. Flow inserts a transcript into the focused native text field. Other native editable fields can accept standard paste. Writer protects locked writing prefixes during multiline insertion. The local paste regression uses synthetic text; a live microphone test is still needed to confirm Wispr Flow installation-specific behavior.
+Click into Writer's editable draft surface before starting Wispr Flow. Flow inserts a transcript into the focused native text field. Other native editable fields can accept standard paste. Writer protects locked writing prefixes during multiline insertion. The local paste regression uses synthetic text; live Windows microphone dictation was subsequently confirmed in the 0.35.0 development build.
 
 Home **Preferences** provides theme selection, recent workspace restoration, history clearing and update checks. Windows installed builds can download an official release installer and verify its SHA-256 checksum before launching it. macOS and portable source builds open the official release downloads.
 

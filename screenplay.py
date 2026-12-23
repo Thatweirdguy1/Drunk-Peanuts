@@ -29,7 +29,7 @@ class Element:
     dual: bool = False
 
 
-def parse_fountain(source: str) -> tuple[dict[str, str], list[Element]]:
+def parse_fountain(source: str, mode: str = 'Screenplay') -> tuple[dict[str, str], list[Element]]:
     lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     title: dict[str, str] = {}
     start = 0
@@ -48,6 +48,8 @@ def parse_fountain(source: str) -> tuple[dict[str, str], list[Element]]:
         start += 1
 
     elements: list[Element] = []
+    if mode == 'General':
+        return {}, [Element('general', line, index) for index, line in enumerate(lines)]
     previous = ""
     boneyard = False
     for index in range(start, len(lines)):
@@ -74,13 +76,20 @@ def parse_fountain(source: str) -> tuple[dict[str, str], list[Element]]:
             elements.append(Element("note", stripped[2:-2], index))
             previous = ""
             continue
+        forced = re.search(r'\[\[DP element: (shot|dialogue|general|parenthetical)\]\]$', stripped)
         text = re.sub(r"\[\[.*?\]\]", "", stripped).strip()
         if not text:
             continue
         dual = text.endswith("^")
         if dual:
             text = text[:-1].rstrip()
-        if text.startswith(".") and not text.startswith(".."):
+        if forced:
+            kind = forced.group(1)
+        elif mode == 'Theatre' and re.match(r'^(ACT|SCENE)\s+\S', text, re.I):
+            kind = 'scene'
+        elif mode == 'Theatre' and text.startswith('(') and text.endswith(')'):
+            kind = 'parenthetical'
+        elif text.startswith(".") and not text.startswith(".."):
             kind, text = "scene", text[1:]
         elif SCENE.match(text):
             kind = "scene"
@@ -162,10 +171,10 @@ def _layout(elements: list[Element]):
             index = end
 
 
-def to_fdx(source: str) -> str:
-    title, elements = parse_fountain(source)
+def to_fdx(source: str, mode: str = 'Screenplay', include_title: bool = True) -> str:
+    title, elements = parse_fountain(source, mode)
     root = ET.Element("FinalDraft", DocumentType="Script", Template="No", Version="5")
-    if title:
+    if title and include_title:
         page = ET.SubElement(root, "TitlePage")
         content = ET.SubElement(page, "Content")
         for key, value in title.items():
@@ -211,7 +220,13 @@ def from_fdx(source: str) -> str:
 
     def append(paragraph, dual=False):
         kind = paragraph.get("Type", "Action")
-        text = "".join(part for node in paragraph.findall("Text") for part in node.itertext()).strip()
+        def formatted(node):
+            value = ''.join(node.itertext())
+            styles = node.get('Style','').split('+')
+            for style, marker in (('Bold','**'), ('Italic','*'), ('Underline','_')):
+                if style in styles: value = marker + value + marker
+            return value
+        text = ''.join(formatted(node) for node in paragraph.findall('Text')).strip()
         if not text:
             return
         if kind == "Scene Heading" and not SCENE.match(text):
@@ -220,6 +235,8 @@ def from_fdx(source: str) -> str:
             text = "@" + text + (" ^" if dual else "")
         elif kind == "Transition" and not text.endswith("TO:"):
             text = ">" + text
+        elif kind in ('Shot','General'):
+            text += ' [[DP element: '+kind.lower()+']]'
         elif kind == "Action" and text == text.upper() and len(text) <= 40:
             text = "!" + text
         if kind == "Scene Heading" and paragraph.get("Number"):
@@ -299,10 +316,10 @@ def merge_fdx(original: bytes, before: str, after: str) -> bytes:
     return b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8") + b"\n"
 
 
-def to_html(source: str) -> str:
-    title, elements = parse_fountain(source)
+def to_html(source: str, mode: str = 'Screenplay', include_title: bool = True) -> str:
+    title, elements = parse_fountain(source, mode)
     body = []
-    if title:
+    if title and include_title:
         body.append('<section class="title-page">')
         for key in ("title", "credit", "author", "source", "contact", "draft date"):
             if title.get(key):
@@ -325,6 +342,7 @@ def to_html(source: str) -> str:
             ".dual>div{width:50%}.dual .character,.dual .dialogue,.dual .parenthetical{margin-left:0;margin-right:0}"
             ".title-page{text-align:center;break-after:page;min-height:8in}"
             ".title-title{padding-top:2.7in;text-transform:uppercase}.title-contact{text-align:left;padding-top:2in}"
+            + (".character{text-align:center;margin-left:0}.dialogue,.parenthetical{margin-left:0;margin-right:0}.parenthetical{font-style:italic}" if mode == 'Theatre' else "") +
             "</style></head><body>" + "\n".join(body) + "</body></html>")
 
 
@@ -349,13 +367,8 @@ def to_markdown(source: str) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def to_pdf(source: str, target, layout_fdx: bytes | None = None, page_lines: dict[int, int] | None = None, mode: str = 'Screenplay') -> int:
-    title, elements = parse_fountain(source)
-    if mode == 'General':
-        title = {}; elements = [Element('general', line, i) for i, line in enumerate(source.splitlines())]
-    elif mode == 'Theatre':
-        for item in elements:
-            if re.match(r'^(ACT|SCENE)\s+[\wIVX]+', item.text, re.I): item.kind = 'scene'
+def to_pdf(source: str, target, layout_fdx: bytes | None = None, page_lines: dict[int, int] | None = None, mode: str = 'Screenplay', page_numbers: bool = True, include_title: bool = True) -> int:
+    title, elements = parse_fountain(source, mode)
     width, height = letter
     layout = None
     styles = {}
@@ -380,7 +393,7 @@ def to_pdf(source: str, target, layout_fdx: bytes | None = None, page_lines: dic
     bottom_margin = number(layout.get("BottomMargin") if layout is not None else None, 72, 18, 216)
     document = canvas.Canvas(str(target) if isinstance(target, Path) else target, pagesize=(width, height), pageCompression=1)
     document.setTitle(title.get("title", "Screenplay"))
-    if title:
+    if title and include_title:
         document.setFont("Courier-Bold", 12)
         document.drawCentredString(width / 2, height * 0.65, title.get("title", "").upper())
         document.setFont("Courier", 12)
@@ -409,7 +422,8 @@ def to_pdf(source: str, target, layout_fdx: bytes | None = None, page_lines: dic
         page += 1
         y = height - top_margin
         document.setFont("Courier", 12)
-        document.drawRightString(width - 72, height - 45, f"{page}.")
+        if page_numbers:
+            document.drawRightString(width - 72, height - 45, f"{page}.")
 
     def block(element: Element, column_width: float | None = None):
         x, available = locations.get(element.kind, (108, 432))

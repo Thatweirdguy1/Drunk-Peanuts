@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from screenplay import export_script, from_fdx, merge_fdx, parse_fountain, to_fdx, to_pdf
-from screenwriter import ScreenwriterWindow
+from screenwriter import ScreenwriterWindow, production_scenes, relationship_graph
 
 
 SAMPLE = """Title: NIGHT RUN
@@ -39,6 +39,61 @@ CUT TO:
 
 
 class ScreenplayTest(unittest.TestCase):
+    def test_writer_project_modes_and_schedule_graph(self):
+        from PySide6.QtCore import QSettings
+        from PySide6.QtWidgets import QDialog, QTableWidget, QGraphicsView
+        QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            with patch('screenwriter.Path.home',return_value=root),patch('screenwriter.QSettings',return_value=QSettings(str(root/'settings.ini'),QSettings.IniFormat)):
+                window=ScreenwriterWindow()
+            try:
+                source='INT. HARBOR - DAY\n\n@MAYA\nHello.\n\n@LUKE\nHi.\n\nEXT. ROAD - NIGHT\n\n@LUKE\nWait.'
+                window.editor.setPlainText(source)
+                self.assertEqual(relationship_graph(production_scenes(source))[('LUKE','MAYA')],1)
+                def schedule(dialog):
+                    table=dialog.findChild(QTableWidget)
+                    table.item(0,2).setText('1'); table.item(0,3).setText('2027-01-01'); table.item(0,7).setText('Bring [gear]')
+                    return QDialog.Accepted
+                with patch.object(QDialog,'exec',schedule): window._shooting_schedule()
+                scenes=production_scenes(window.editor.toPlainText())
+                self.assertEqual(scenes[0]['schedule']['Notes'],'Bring [gear]')
+                self.assertEqual(scenes[0]['cast'],{'MAYA','LUKE'})
+                def graph(dialog):
+                    self.assertGreater(len(dialog.findChild(QGraphicsView).scene().items()),4)
+                    return QDialog.Rejected
+                with patch.object(QDialog,'exec',graph): window._characters()
+                path=root/'script.json'; window.include_title=False; window.page_numbers=False
+                window._atomic_write(path,window._project_text()); window._load_project(path)
+                self.assertFalse(window.page_numbers); self.assertFalse(window.include_title)
+                self.assertEqual(window.path,path)
+                self.assertEqual(production_scenes(window.editor.toPlainText())[0]['schedule']['Date'],'2027-01-01')
+                self.assertEqual(parse_fountain('ACT I\n\n@MAYA\nHello','Theatre')[1][0].kind,'scene')
+                self.assertEqual(parse_fountain('INT. A - DAY','General')[1][0].kind,'general')
+                self.assertEqual(parse_fountain('CLOSE UP [[DP element: shot]]')[1][0].kind,'shot')
+            finally:
+                window.editor.document().setModified(False); window.close()
+
+    def test_focus_word_lock_and_page_options(self):
+        import io,time
+        from PySide6.QtCore import QSettings
+        QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            with patch('screenwriter.Path.home',return_value=root),patch('screenwriter.QSettings',return_value=QSettings(str(root/'settings.ini'),QSettings.IniFormat)):
+                window=ScreenwriterWindow()
+            try:
+                window.editor.setPlainText('Already written. '); window.editor.forward_only=True; window.editor.locked_prefix='Already written. '; window.editor.last_valid_text='Already written. '
+                window.deadline=time.time()+60; window.super_mode=True
+                window.editor.setPlainText('Already written. New word')
+                window.word_locks=[(time.monotonic()-11,'Already written. New word')]; window._tick()
+                self.assertEqual(window.editor.locked_prefix,'Already written. New word')
+                window.editor.setPlainText('Invalid edit'); self.assertEqual(window.editor.toPlainText(),'Already written. New word')
+                pdf=io.BytesIO(); to_pdf(SAMPLE,pdf,include_title=False,page_numbers=False)
+                self.assertEqual(len(PdfReader(pdf).pages),1)
+            finally:
+                window.deadline=0;window.editor.forward_only=False;window.editor.document().setModified(False);window.close()
+
     def test_dictation_paste_and_multiline_format(self):
         from PySide6.QtCore import QMimeData
         from PySide6.QtGui import QTextCursor

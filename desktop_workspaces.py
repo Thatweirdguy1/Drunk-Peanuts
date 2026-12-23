@@ -95,7 +95,9 @@ class WorkspaceBridge(QObject):
         if listing is not None:
             state.update(items=[listing.item(i).text() for i in range(listing.count())], current=listing.currentRow())
         if tool == 'writer':
-            state.update(elements=[w.element.itemText(i) for i in range(w.element.count())], element=w.element.currentIndex(), words=len(w.editor.toPlainText().split()))
+            remaining=max(0,int(w.deadline-time.time())) if w.deadline else 0
+            timer=f' · {"Super" if w.super_mode else "Forward"} {remaining//60:02}:{remaining%60:02}' if remaining else ''
+            state.update(elements=[w.element.itemText(i) for i in range(w.element.count())], element=w.element.currentIndex(), words=len(w.editor.toPlainText().split()), status=w.status.text()+timer)
         if tool == 'sketch':state.update(color=w.canvas.color.name(), size=w.pen_size.value(), eraser=w.canvas.eraser)
         if tool == 'play':
             for widget in (w.heading,w.seek,w.time_label,w.transport,w.volume_controls,w.playlist,w.playlist_tools):widget.hide()

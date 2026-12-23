@@ -1,3 +1,12 @@
+# 0.35.0 — Writer production and writing workflows
+
+- Graphical character relationship maps with shared-scene connections and editable relationship labels.
+- Editable scene schedules with day, date, location, cast, call/wrap, notes, suggested location grouping and CSV export.
+- Native JSON project save/open, page numbering and title-page controls, improved screenplay/theatre/general formatting, current page reporting, and forward-writing recovery.
+- Live Wispr Flow dictation verified on Windows using an isolated draft and the transcript “The train arrives at sunrise.”
+
+The editor uses its own Fountain-based representation and deterministic PDF layout. Some production operations, including scheduling around cast availability and detailed continuity management, remain manual.
+
 # 0.34.1 — Play startup and custom keyboard shortcuts
 
 Apply saved speed and aspect preferences immediately when opening a file and avoid resetting newly selected playback controls during delayed track initialization. Route customized keys from the embedded workspace to the native player. Includes the 0.34.0 feature expansion below.
