@@ -10,7 +10,13 @@ A free, local desktop converter and creative suite for Windows and macOS. Conver
 
 [Download](#download) · [Workspaces](#creative-workspaces) · [Play](#play) · [Writer](#writers-drafts) · [Privacy](#privacy-and-security)
 
-## Writer — 0.35.0
+## Play & Writer — 0.35.1
+
+Play offers a live subtitle sample, installed-font selection, color swatches, size/opacity/position sliders, a graphical equalizer and real-time video adjustments. Applying subtitle styling reloads the playback renderer and restores position, tracks and paused state.
+
+| Subtitle preview | Equalizer |
+| --- | --- |
+| ![Subtitle style visual controls](docs/play-subtitle-preview-0351.png) | ![Graphical equalizer](docs/play-equalizer-0351.png) |
 
 Writer adds a visual character relationship map, editable relationship labels, project-native JSON save/open, shooting schedules, location grouping, production CSV export, page settings and improved writing modes and forward-writing recovery. Live Wispr Flow dictation was verified with an isolated draft on Windows.
 

@@ -15,6 +15,27 @@ from PySide6.QtCore import Qt, QSettings
 
 
 class WatchITTest(unittest.TestCase):
+    def test_subtitle_preview_controls_persist_validated_preferences(self):
+        from PySide6.QtWidgets import QDialog,QFontComboBox,QSlider,QLabel
+        from watchit import subtitle_preferences
+        QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as folder:
+            settings=QSettings(str(Path(folder)/'play.ini'),QSettings.IniFormat)
+            settings.setValue('play/subtitle/freetype-color','invalid')
+            self.assertEqual(subtitle_preferences(settings)['freetype-color'],0xffffff)
+            with patch('watchit.QSettings',return_value=settings):
+                window=WatchIT(engine=(MagicMock(),MagicMock(),MagicMock()));window.timer.stop()
+                try:
+                    def customize(dialog):
+                        self.assertIsNotNone(dialog.findChild(QFontComboBox))
+                        self.assertTrue(any(label.pixmap() and not label.pixmap().isNull() for label in dialog.findChildren(QLabel)))
+                        dialog.findChildren(QSlider)[0].setValue(175)
+                        return QDialog.Accepted
+                    with patch.object(QDialog,'exec',customize),patch.object(window,'_reload_subtitle_engine') as reload:
+                        window._subtitle_appearance(); reload.assert_called_once()
+                    self.assertEqual(subtitle_preferences(settings)['sub-text-scale'],175)
+                finally:window.close()
+
     def test_new_media_has_no_delayed_default_restore(self):
         QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as folder:

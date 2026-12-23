@@ -12,10 +12,10 @@ import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Signal, QThread, QSettings, QProcess
-from PySide6.QtGui import QAction, QKeySequence, QCursor
+from PySide6.QtGui import QAction, QKeySequence, QCursor, QColor, QFont, QPainter, QPixmap, QLinearGradient
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QHBoxLayout,
     QLabel, QListWidget, QListWidgetItem, QAbstractItemView, QMainWindow, QMessageBox, QPushButton, QSlider, QSpinBox,
-    QVBoxLayout, QWidget, QFormLayout, QScrollArea, QFrame, QDialog, QCheckBox, QInputDialog, QLineEdit, QToolTip, QGridLayout)
+    QVBoxLayout, QWidget, QFormLayout, QScrollArea, QFrame, QDialog, QCheckBox, QInputDialog, QLineEdit, QToolTip, QGridLayout, QFontComboBox, QColorDialog)
 from ui import icon_button, icon, palette
 from windows_integration import MEDIA_EXTENSIONS
 
@@ -51,9 +51,19 @@ def clock(milliseconds):
     return f"{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}"
 
 
-def create_playback_engine():
+def subtitle_preferences(settings):
+    def number(key, default, low, high):
+        try: return max(low,min(high,int(settings.value('play/subtitle/'+key,default))))
+        except (TypeError,ValueError): return default
+    size=number('freetype-fontsize',24,10,90)
+    return {'freetype-font':str(settings.value('play/subtitle/freetype-font','Arial')), 'sub-text-scale':number('sub-text-scale',round(size*100/24),50,250), 'freetype-color':number('freetype-color',0xffffff,0,0xffffff), 'freetype-background-opacity':number('freetype-background-opacity',128,0,255), 'freetype-background-color':number('freetype-background-color',0,0,0xffffff), 'sub-margin':number('sub-margin',20,0,180)}
+
+
+def create_playback_engine(settings=None):
     vlc = vlc_runtime()
     options = ["--no-video-title-show", "--quiet"]
+    preferences=subtitle_preferences(settings or QSettings())
+    options.extend(f'--{name}={value}' for name,value in preferences.items())
     root = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "vlc_runtime"
     if sys.platform == "win32" and getattr(sys, "frozen", False) and (root / "plugins/plugins.dat").is_file():
         options.append("--no-plugins-scan")
@@ -136,6 +146,7 @@ class WatchIT(QMainWindow):
         self.scan_generation = 0
         self.media_settings = QSettings()
         self.pending_resume = None
+        self.restore_paused = False
         self.last_saved = 0
         self.active_path = None
         self.external_subtitle = None
@@ -473,29 +484,75 @@ class WatchIT(QMainWindow):
             if ok: self.add_media([path])
 
     def _subtitle_appearance(self):
-        dialog = QDialog(self); dialog.setWindowTitle('Subtitle appearance')
-        form = QFormLayout(dialog); fields = {}
-        for name, default in (('freetype-font', 'Arial'), ('freetype-fontsize', '24'), ('freetype-color', '16777215'), ('freetype-background-opacity', '128'), ('freetype-background-color', '0'), ('sub-margin', '20')):
-            field = QLineEdit(self.media_settings.value('play/subtitle/' + name, default)); fields[name] = field; form.addRow(name.replace('freetype-', '').replace('-', ' ').title(), field)
-        button = QPushButton('Save for next playback'); button.clicked.connect(dialog.accept); form.addRow(button)
+        dialog = QDialog(self); dialog.setWindowTitle('Subtitle appearance'); dialog.resize(650,620)
+        form = QFormLayout(dialog); values=subtitle_preferences(self.media_settings)
+        preview=QLabel(); preview.setMinimumHeight(245); preview.setAlignment(Qt.AlignCenter); form.addRow(preview)
+        font=QFontComboBox(); font.setCurrentFont(QFont(values['freetype-font'])); form.addRow('Font family',font)
+        size=QSlider(Qt.Horizontal); size.setRange(50,250); size.setValue(values['sub-text-scale'])
+        opacity=QSlider(Qt.Horizontal); opacity.setRange(0,100); opacity.setValue(round(values['freetype-background-opacity']*100/255))
+        position=QSlider(Qt.Horizontal); position.setRange(0,180); position.setValue(values['sub-margin'])
+        captions=QLineEdit('The next adventure begins here.'); form.addRow('Preview text',captions)
+        controls=(('Text size',size,'%'),('Background opacity',opacity,'%'),('Distance from bottom',position,' px'))
+        for name,slider,suffix in controls:
+            row=QHBoxLayout(); row.addWidget(slider,1); readout=QLabel(); readout.setMinimumWidth(62); row.addWidget(readout)
+            slider.valueChanged.connect(lambda value,label=readout,unit=suffix:label.setText(f'{value}{unit}')); readout.setText(f'{slider.value()}{suffix}'); form.addRow(name,row)
+        colors={}; buttons={}
+        def choose_color(key):
+            picked=QColorDialog.getColor(colors[key],dialog,'Select subtitle color')
+            if picked.isValid(): colors[key]=picked; redraw()
+        for label,key in [('Text color','freetype-color'),('Background color','freetype-background-color')]:
+            colors[key]=QColor.fromRgb(values[key]); button=QPushButton(); button.clicked.connect(lambda _,k=key:choose_color(k)); buttons[key]=button; form.addRow(label,button)
+        def redraw(*_):
+            for key,button in buttons.items():
+                color=colors[key]; button.setText(color.name().upper()); button.setStyleSheet(f'background:{color.name()};color:{"black" if color.lightness()>128 else "white"};padding:8px')
+            picture=QPixmap(560,245); painter=QPainter(picture); gradient=QLinearGradient(0,0,560,245); gradient.setColorAt(0,QColor('#254052')); gradient.setColorAt(1,QColor('#b58c61')); painter.fillRect(picture.rect(),gradient)
+            face=font.currentFont(); face.setPixelSize(round(24*size.value()/100)); painter.setFont(face)
+            metrics=painter.fontMetrics(); text=captions.text() or 'Sample subtitle'; width=min(540,metrics.horizontalAdvance(text)+24); height=metrics.height()+12
+            x=(560-width)//2; y=max(4,245-height-8-round(position.value()*245/1080)); backdrop=QColor(colors['freetype-background-color']); backdrop.setAlpha(round(opacity.value()*255/100)); painter.fillRect(x,y,width,height,backdrop)
+            painter.setPen(colors['freetype-color']); painter.drawText(x,y,width,height,Qt.AlignCenter,text); painter.end(); preview.setPixmap(picture)
+        for _,slider,_ in controls: slider.valueChanged.connect(redraw)
+        font.currentFontChanged.connect(redraw); captions.textChanged.connect(redraw); redraw()
+        form.addRow(QLabel('Preview reflects text subtitles. Styled ASS and image-based subtitles may retain their original styling.'))
+        button=QPushButton('Apply to playback'); button.clicked.connect(dialog.accept); form.addRow(button)
         if dialog.exec() == QDialog.Accepted:
-            for name, field in fields.items(): self.media_settings.setValue('play/subtitle/' + name, field.text())
-            self.show_playback_notice('Subtitle appearance applies when media is reopened')
+            values.update({'freetype-font':font.currentFont().family(),'sub-text-scale':size.value(),'freetype-background-opacity':round(opacity.value()*255/100),'sub-margin':position.value(), **{key:color.rgb()&0xffffff for key,color in colors.items()}})
+            for key,value in values.items(): self.media_settings.setValue('play/subtitle/'+key,value)
+            self.media_settings.sync(); self._reload_subtitle_engine()
+
+    def _reload_subtitle_engine(self):
+        try: engine=create_playback_engine(self.media_settings)
+        except RuntimeError as error: QMessageBox.warning(self,'Subtitle appearance',str(error)); return
+        old_player,old_instance=self.player,self.instance
+        state=old_player.get_state(); resume=state in (self.vlc.State.Playing,self.vlc.State.Paused)
+        self._remember(); index=self.index; repeated=self.repeat_range
+        old_player.stop(); self.set_engine(engine); self.active_path=None
+        if resume and 0<=index<len(self.files):
+            self._play(index); self.repeat_range=repeated; self.restore_paused=state==self.vlc.State.Paused
+        else: self.index=-1
+        old_player.release(); old_instance.release()
+        self.show_playback_notice('Subtitle appearance applied')
 
     def _video_adjustments(self):
-        dialog = QDialog(self); dialog.setWindowTitle('Video adjustments')
+        dialog = QDialog(self); dialog.setWindowTitle('Video adjustments'); dialog.resize(560,470)
         form = QFormLayout(dialog); controls = []
+        enabled=self.player.video_get_adjust_int(self.vlc.VideoAdjustOption.Enable)
         for label, option, scale, minimum, maximum in (('Brightness', 'Brightness', 100, 0, 200), ('Contrast', 'Contrast', 100, 0, 200), ('Saturation', 'Saturation', 100, 0, 300), ('Gamma', 'Gamma', 100, 1, 1000)):
-            setting = getattr(self.vlc.VideoAdjustOption, option); box = QSpinBox(); box.setRange(minimum, maximum); box.setValue(round(self.player.video_get_adjust_float(setting) * scale)); controls.append((box, setting, scale)); form.addRow(label, box)
-        zoom = QSpinBox(); zoom.setRange(0, 300); zoom.setValue(round(self.player.video_get_scale() * 100)); form.addRow('Zoom % (0 auto)', zoom)
-        crop = QLineEdit(self.player.video_get_crop_geometry() or ''); form.addRow('Crop (e.g. 16:9)', crop)
+            setting=getattr(self.vlc.VideoAdjustOption,option); original=self.player.video_get_adjust_float(setting); box=QSlider(Qt.Horizontal);box.setRange(minimum,maximum);box.setValue(round((original if enabled else 1)*scale)); controls.append((box,setting,scale,original)); row=QHBoxLayout();row.addWidget(box,1);label_value=QLabel(f'{box.value()}%');row.addWidget(label_value);box.valueChanged.connect(lambda value,l=label_value:l.setText(f'{value}%'));form.addRow(label,row)
+            box.valueChanged.connect(lambda value,s=setting,divisor=scale:(self.player.video_set_adjust_int(self.vlc.VideoAdjustOption.Enable,1),self.player.video_set_adjust_float(s,value/divisor)))
+        old_zoom=self.player.video_get_scale(); zoom=QSlider(Qt.Horizontal);zoom.setRange(0,300); zoom.setValue(round(old_zoom*100)); zoom_label=QLabel('Auto' if not zoom.value() else f'{zoom.value()}%'); row=QHBoxLayout();row.addWidget(zoom,1);row.addWidget(zoom_label);form.addRow('Zoom',row);zoom.valueChanged.connect(lambda value:(zoom_label.setText(f'{value}%' if value else 'Auto'),self.player.video_set_scale(value/100)))
+        old_crop=self.player.video_get_crop_geometry() or ''; crop=QComboBox();crop.addItems(['Auto','16:9','4:3','21:9','1:1','9:16']);crop.setEditable(True);crop.setCurrentText(old_crop or 'Auto');form.addRow('Crop',crop);crop.currentTextChanged.connect(lambda value:self.player.video_set_crop_geometry(None if value=='Auto' else value))
         rotation = QComboBox(); rotation.addItems(['0','90','180','270']); rotation.setCurrentText(self.media_settings.value('play/rotation','0')); form.addRow('Rotation (next playback)',rotation)
+        form.addRow(QLabel('Adjustments preview on the playing video. Cancel restores the original settings.'))
         apply = QPushButton('Apply'); apply.clicked.connect(dialog.accept); form.addRow(apply)
+        cancel=QPushButton('Cancel');cancel.clicked.connect(dialog.reject);form.addRow(cancel)
         if dialog.exec() == QDialog.Accepted:
             self.player.video_set_adjust_int(self.vlc.VideoAdjustOption.Enable, 1)
-            for box, setting, scale in controls: self.player.video_set_adjust_float(setting, box.value() / scale)
-            self.player.video_set_scale(zoom.value() / 100); self.player.video_set_crop_geometry(crop.text() or None)
+            for box, setting, scale, _ in controls: self.player.video_set_adjust_float(setting, box.value() / scale)
+            self.player.video_set_scale(zoom.value() / 100); self.player.video_set_crop_geometry(None if crop.currentText()=='Auto' else crop.currentText())
             self.media_settings.setValue('play/rotation',rotation.currentText())
+        else:
+            for _,setting,_,original in controls: self.player.video_set_adjust_float(setting,original)
+            self.player.video_set_adjust_int(self.vlc.VideoAdjustOption.Enable,enabled); self.player.video_set_scale(old_zoom);self.player.video_set_crop_geometry(old_crop or None)
 
     def preview_thumbnail(self, position):
         if self.player is None or self.active_path is None or self.thumbnail_process.state() != QProcess.NotRunning: return
@@ -514,22 +571,27 @@ class WatchIT(QMainWindow):
 
     def _equalizer(self):
         dialog = QDialog(self)
-        dialog.setWindowTitle('Audio equalizer')
+        dialog.setWindowTitle('Audio equalizer'); dialog.resize(670,370)
         form = QFormLayout(dialog)
         bands = []
         saved = json.loads(self.media_settings.value('play/equalizer', '[0,0,0,0,0,0,0,0,0,0]'))
         preset = QComboBox(); preset.addItems(['Custom','Flat','Bass boost','Treble boost','Vocal clarity']); form.addRow('Preset',preset)
+        bank=QHBoxLayout()
         for i, hz in enumerate((60, 170, 310, 600, 1000, 3000, 6000, 12000, 14000, 16000)):
-            band = QSpinBox(); band.setRange(-20, 20); band.setSuffix(' dB'); band.setValue(saved[i])
-            form.addRow(f'{hz} Hz', band); bands.append(band)
+            column=QVBoxLayout(); band=QSlider(Qt.Vertical); band.setRange(-20,20); band.setValue(saved[i]); band.setTickPosition(QSlider.TicksBothSides); band.setTickInterval(10); band.setAccessibleName(f'{hz} Hz gain')
+            readout=QLabel(f'{band.value():+} dB'); readout.setAlignment(Qt.AlignCenter); band.valueChanged.connect(lambda value,label=readout:label.setText(f'{value:+} dB'))
+            label=QLabel(f'{hz/1000:g}k' if hz>=1000 else str(hz)); label.setAlignment(Qt.AlignCenter); column.addWidget(readout); column.addWidget(band,1,Qt.AlignHCenter); column.addWidget(label); bank.addLayout(column); bands.append(band)
+        form.addRow(bank)
         presets = {'Custom':saved,'Flat':[0]*10,'Bass boost':[8,6,4,2,0,0,0,0,0,0],'Treble boost':[0,0,0,0,0,2,4,6,6,5],'Vocal clarity':[-3,-2,0,3,5,5,2,0,-2,-3]}
         preset.currentTextChanged.connect(lambda name: [band.setValue(value) for band,value in zip(bands,presets[name])])
+        for band in bands: band.valueChanged.connect(lambda _: self._apply_equalizer([control.value() for control in bands]))
         apply = QPushButton('Apply and save custom preset')
         apply.clicked.connect(dialog.accept); form.addRow(apply)
         if dialog.exec() == QDialog.Accepted:
             values = [band.value() for band in bands]
             self.media_settings.setValue('play/equalizer', json.dumps(values))
             self._apply_equalizer(values)
+        else: self._apply_equalizer(saved)
 
     def _apply_equalizer(self, values):
         eq = self.vlc.AudioEqualizer()
@@ -767,9 +829,6 @@ class WatchIT(QMainWindow):
         rotation = self.media_settings.value('play/rotation','0')
         if rotation != '0':
             media.add_option(':video-filter=transform'); media.add_option(':transform-type='+rotation)
-        for name in ('freetype-font', 'freetype-fontsize', 'freetype-color', 'freetype-background-opacity', 'freetype-background-color', 'sub-margin'):
-            value = self.media_settings.value('play/subtitle/' + name)
-            if value is not None: media.add_option(f':{name}={value}')
         self.player.set_media(media)
         handle = int(self.surface.winId())
         if sys.platform == "win32":
@@ -1075,6 +1134,8 @@ class WatchIT(QMainWindow):
         elapsed = self.player.get_time()
         if state == self.vlc.State.Playing and duration > 0 and self.pending_resume is not None:
             self._restore_preferences()
+        if state == self.vlc.State.Playing and duration > 0 and self.restore_paused:
+            self.restore_paused=False; self.player.set_pause(1)
         if state in (self.vlc.State.Playing, getattr(self.vlc.State, 'Paused', None)) and time.monotonic() - self.last_saved > 5:
             self._remember()
             self.last_saved = time.monotonic()

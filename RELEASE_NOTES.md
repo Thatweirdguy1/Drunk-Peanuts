@@ -1,3 +1,10 @@
+# 0.35.1 — Visual playback controls
+
+- Subtitle appearance with a live sample, font list, color pickers, and labeled size, background opacity and positioning sliders.
+- Apply directly to the active medium while restoring playback time, external subtitles and paused state. Text rendering preferences are applied to the VLC instance.
+- Graphical equalizer and real-time preview of video adjustments with cancel restoring previous settings.
+- VLC tests confirmed colored rendered subtitles and preserved playback at 5 seconds while changing appearance; external subtitle track 2 remained attached.
+
 # 0.35.0 — Writer production and writing workflows
 
 - Graphical character relationship maps with shared-scene connections and editable relationship labels.
