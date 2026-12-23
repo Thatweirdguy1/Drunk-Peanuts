@@ -82,7 +82,11 @@ class AuthoringTest(unittest.TestCase):
         self.assertTrue(any('title' in message for _,_,message in accessibility_issues(loaded)))
         before=editor._bytes()
         with patch.object(QDialog,'exec',return_value=QDialog.Rejected):reading_order_dialog(editor)
-        self.assertEqual(editor._bytes(),before)
+        # python-pptx regenerates ZIP timestamps; compare document parts instead.
+        from zipfile import ZipFile
+        with ZipFile(io.BytesIO(before)) as original, ZipFile(io.BytesIO(editor._bytes())) as current:
+            self.assertEqual({name:original.read(name) for name in original.namelist()},
+                             {name:current.read(name) for name in current.namelist()})
         editor.undo();self.assertEqual(len(comments(editor.deck,editor.deck.slides[0])),1)
         editor.dirty=False;editor.close()
     def test_template_slideshow_packages_and_import_safety(self):
