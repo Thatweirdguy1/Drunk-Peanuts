@@ -12,6 +12,8 @@ A free, local desktop converter and creative suite for Windows and macOS. Conver
 
 ## Play & Writer — 0.35.1
 
+[Feature guide and verification](docs/PLAY_WRITER_035.md)
+
 Play offers a live subtitle sample, installed-font selection, color swatches, size/opacity/position sliders, a graphical equalizer and real-time video adjustments. Applying subtitle styling reloads the playback renderer and restores position, tracks and paused state.
 
 | Subtitle preview | Equalizer |
