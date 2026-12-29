@@ -1,3 +1,11 @@
+# 0.36.0 — Writer print and production planning
+
+- Preview the actual Writer PDF before exporting. Supported FDX page geometry, paragraph formatting, line spacing and page numbering carry through, including when the draft is saved as a Writer project.
+- Keep dialogue cues with their speeches, continue long speeches across pages, and use explicit Fountain page breaks.
+- Fill unscheduled scenes from cast availability and a daily scene limit, retain existing dates, see conflicts and export the schedule. Enter additional non-speaking cast directly in the scene table.
+- Right-click a file in Windows Explorer and choose **Convert with Drunk Peanuts** to queue it for conversion. Use **Show more options** on Windows 11.
+- See the [suite feature inventory and proposals](https://github.com/Thatweirdguy1/Drunk-Peanuts/blob/main/docs/SUITE_FEATURES.md). Exact pagination against the Final Draft application remains unverified.
+
 # 0.35.1 — Visual playback controls
 
 - Subtitle appearance with a live sample, font list, color pickers, and labeled size, background opacity and positioning sliders.

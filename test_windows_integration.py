@@ -20,6 +20,25 @@ class WindowsIntegrationTest(unittest.TestCase):
         self.assertFalse(any('UserChoice' in path or name == 'ProgId' for path, name, _ in values))
         self.assertIn(('Software\\Classes\\FreeConvert.Media', 'NoOpenWith', ''), values)
         self.assertIn(('Software\\Classes\\Applications\\LocalFileConverter.exe', 'NoOpenWith', ''), values)
+        self.assertIn(('Software\\Classes\\*\\shell\\DrunkPeanuts.Convert\\command', '',
+                       f'"{executable}" --convert-in-app "%1"'), values)
+
+    def test_convert_verb_queues_media_instead_of_opening_play(self):
+        import os
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        from PySide6.QtWidgets import QApplication
+        from unittest.mock import patch
+        from app import Window
+        application = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'Sample audio.wav'
+            source.touch()
+            window = Window()
+            with patch.object(window, '_queue_play') as play:
+                window.open_arguments(['--convert-in-app', str(source)])
+                self.assertEqual(window.paths, [source.resolve()])
+                play.assert_not_called()
+            window.close()
 
     def test_open_with_dispatches_each_office_file_without_overwriting_open_work(self):
         import os

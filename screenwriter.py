@@ -10,22 +10,31 @@ import difflib
 import html
 import io
 import csv
+import base64
 import uuid
 import math
 from itertools import combinations
 from collections import Counter
+from datetime import date, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QTimer, QSize, Signal, QStringListModel, QEvent
-from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QTextFormat, QPixmap, QPen, QBrush, QPainter
+from PySide6.QtCore import QDate, QSettings, Qt, QTimer, QSize, Signal, QStringListModel, QEvent
+from PySide6.QtGui import QAction, QColor, QFont, QImage, QKeySequence, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QTextFormat, QPixmap, QPen, QBrush, QPainter
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
     QPushButton, QSplitter, QTextBrowser, QVBoxLayout, QWidget, QToolBar, QAbstractItemView, QCompleter, QTextEdit, QGraphicsScene, QGraphicsView, QTableWidget, QTableWidgetItem, QCheckBox,
+    QDateEdit, QScrollArea, QSpinBox,
 )
 
 from screenplay import SCENE, TITLE_KEYS, export_script, from_fdx, merge_fdx, parse_fountain, to_html, to_pdf, to_fdx
+from shooting_schedule import assign_scenes
 from ui import action as icon_action, icon_button, editor_theme, refresh_icons
+
+
+def _cast_name(cue):
+    return re.sub(r"(?:\s+\((?:V\.?O\.?|O\.?S\.?|O\.?C\.?|CONT['’]?D)\))+$", '',
+                  cue, flags=re.IGNORECASE).strip().upper()
 
 
 def production_scenes(source, mode='Screenplay'):
@@ -35,7 +44,9 @@ def production_scenes(source, mode='Screenplay'):
         if element.kind == 'scene':
             scenes.append(dict(line=element.line, heading=element.text, cast=set(), schedule={}, schedule_line=None))
         elif scenes and element.kind == 'character':
-            scenes[-1]['cast'].add(element.text)
+            name = _cast_name(element.text)
+            if name:
+                scenes[-1]['cast'].add(name)
         elif scenes and element.kind == 'note' and element.text.startswith('Schedule: '):
             try:
                 value = json.loads(element.text[10:])
@@ -44,6 +55,11 @@ def production_scenes(source, mode='Screenplay'):
                     scenes[-1]['schedule_line'] = element.line
             except ValueError:
                 pass
+    for scene in scenes:
+        scene['speaking_cast'] = scene['cast'].copy()
+        extra = scene['schedule'].get('Additional cast', '')
+        if isinstance(extra, str):
+            scene['cast'].update(name.strip().upper() for name in extra.split(',') if name.strip())
     return scenes
 
 
@@ -180,6 +196,7 @@ class ScreenwriterWindow(QMainWindow):
                         state=json.loads(metadata.read_text(encoding='utf-8'))
                         if state.get('mode') in ('Screenplay','Theatre','General'): self.mode=state['mode']
                         self.page_numbers=bool(state.get('page_numbers',True)); self.include_title=bool(state.get('include_title',True))
+                        self.original_fdx, self.imported_fountain = self._project_fdx(state)
                     except (OSError,ValueError,AttributeError): pass
                 self.editor.setPlainText(existing.read_text(encoding="utf-8"))
                 self.editor.document().setModified(True)
@@ -453,10 +470,57 @@ class ScreenwriterWindow(QMainWindow):
     def _page_settings(self):
         dialog=QDialog(self); dialog.setWindowTitle('Page settings'); layout=QVBoxLayout(dialog)
         title=QCheckBox('Include title page in print and export'); title.setChecked(self.include_title); layout.addWidget(title)
-        numbers=QCheckBox('Number screenplay pages after first page'); numbers.setChecked(self.page_numbers); layout.addWidget(numbers)
+        numbers=QCheckBox('Show screenplay page numbers'); numbers.setChecked(self.page_numbers); layout.addWidget(numbers)
+        instructions = QLabel('Enter === on a separate line to force a page break.')
+        layout.addWidget(instructions)
+        preview = QPushButton('Preview printed pages…')
+        preview.clicked.connect(lambda: self._print_preview(numbers.isChecked(), title.isChecked()))
+        layout.addWidget(preview)
         apply=QPushButton('Apply'); apply.clicked.connect(dialog.accept); layout.addWidget(apply)
         if dialog.exec()==QDialog.Accepted:
             self.include_title=title.isChecked(); self.page_numbers=numbers.isChecked(); self.editor.document().setModified(True); self._refresh()
+
+    def _print_preview(self, numbers, title):
+        from pypdfium2 import PdfDocument
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Writer · Print preview')
+        dialog.resize(810, 780)
+        output = io.BytesIO()
+        to_pdf(self.editor.toPlainText(), output, self.original_fdx if self.mode == 'Screenplay' else None,
+               mode=self.mode, page_numbers=numbers, include_title=title)
+        with PdfDocument(output.getvalue()) as document:
+            if not len(document):
+                QMessageBox.information(dialog, 'Print preview', 'Add script text to preview a printed page.')
+                return
+            page_number = QSpinBox()
+            page_number.setPrefix('Page ')
+            page_number.setRange(1, len(document))
+            page_number.setSuffix(f' of {len(document)}')
+            paper = QLabel()
+            paper.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+            scroll = QScrollArea()
+            scroll.setWidget(paper)
+            scroll.setWidgetResizable(True)
+            layout = QVBoxLayout(dialog)
+            layout.addWidget(page_number)
+            layout.addWidget(scroll)
+
+            def show_page(number):
+                page = document[number - 1]
+                bitmap = page.render(scale=1.2)
+                try:
+                    image = bitmap.to_pil().convert('RGBA')
+                    rendered = QImage(image.tobytes(), image.width, image.height, QImage.Format_RGBA8888)
+                    paper.setPixmap(QPixmap.fromImage(rendered))
+                    scroll.verticalScrollBar().setValue(0)
+                finally:
+                    bitmap.close()
+                    page.close()
+
+            page_number.valueChanged.connect(show_page)
+            show_page(1)
+            dialog.exec()
 
     def _beat_map(self):
         if self.editor.forward_only: return
@@ -651,8 +715,13 @@ class ScreenwriterWindow(QMainWindow):
             cursor.insertText(''.join(lines[:starts[0]]) + '\n\n'.join(blocks) + '\n')
 
     def _characters(self):
-        _, elements = parse_fountain(self.editor.toPlainText(), self.mode)
-        names = Counter(e.text for e in elements if e.kind == 'character')
+        source = self.editor.toPlainText()
+        _, elements = parse_fountain(source, self.mode)
+        scenes = production_scenes(source, self.mode)
+        names = Counter(_cast_name(e.text) for e in elements if e.kind == 'character' and _cast_name(e.text))
+        for scene in scenes:
+            for name in sorted(scene['cast']):
+                names.setdefault(name, 0)
         if not names: return
         dialog = QDialog(self); dialog.setWindowTitle('Character profiles & relationships'); dialog.resize(600, 460)
         layout = QVBoxLayout(dialog)
@@ -661,7 +730,7 @@ class ScreenwriterWindow(QMainWindow):
         graph = QGraphicsScene(dialog)
         view = RelationshipView(graph); view.setRenderHint(QPainter.Antialiasing); view.setMinimumHeight(240); layout.addWidget(view)
         view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); view.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        edges = relationship_graph(production_scenes(self.editor.toPlainText(),self.mode))
+        edges = relationship_graph(scenes)
         links={}
         for element in elements:
             if element.kind=='note' and element.text.startswith('Relationship: '):
@@ -762,13 +831,34 @@ class ScreenwriterWindow(QMainWindow):
             QMessageBox.warning(self, 'Project JSON', str(error))
 
     def _project_text(self):
-        return json.dumps({'version': 2, 'mode': self.mode, 'fountain': self.editor.toPlainText(), 'include_title':self.include_title,'page_numbers':self.page_numbers},ensure_ascii=False,indent=2)
+        return json.dumps(dict(self._project_settings(), version=3, fountain=self.editor.toPlainText()),
+                          ensure_ascii=False, indent=2)
+
+    def _project_settings(self):
+        settings = {'mode': self.mode, 'include_title': self.include_title, 'page_numbers': self.page_numbers}
+        if self.original_fdx is not None:
+            settings['original_fdx'] = base64.b64encode(self.original_fdx).decode('ascii')
+        return settings
+
+    @staticmethod
+    def _project_fdx(project):
+        encoded = project.get('original_fdx')
+        if encoded is None:
+            return None, None
+        if not isinstance(encoded, str):
+            raise ValueError('Invalid Final Draft data in Writer project.')
+        try:
+            data = base64.b64decode(encoded, validate=True)
+            return data, from_fdx(data.decode('utf-8-sig'))
+        except (ValueError, SyntaxError) as error:
+            raise ValueError('Invalid Final Draft data in Writer project.') from error
 
     def _load_project(self, path):
         project=json.loads(path.read_text(encoding='utf-8-sig'))
         if not isinstance(project,dict) or not isinstance(project.get('fountain'),str) or project.get('mode') not in ('Screenplay','Theatre','General'):
             raise ValueError('Invalid Writer project')
-        self.path=path; self.original_fdx=None; self.imported_fountain=None
+        self.original_fdx, self.imported_fountain = self._project_fdx(project)
+        self.path = path
         self.mode=project['mode']; self.include_title=bool(project.get('include_title',True)); self.page_numbers=bool(project.get('page_numbers',True))
         self.editor.setPlainText(project['fountain']); self.editor.document().setModified(False)
         self.autosave_timer.stop(); self.autosave.unlink(missing_ok=True); self.autosave.with_suffix('.json').unlink(missing_ok=True); self._refresh()
@@ -808,7 +898,7 @@ class ScreenwriterWindow(QMainWindow):
                 writer.writerow(['Scene number','Scene heading','Cast','Shots']+fields)
                 scheduled = production_scenes(self.editor.toPlainText(),self.mode)
                 for i, record in sorted(enumerate(scenes,1),key=lambda pair:(scheduled[pair[0]-1]['schedule'].get('Date','') or '9999',scheduled[pair[0]-1]['schedule'].get('Call',''),pair[0])):
-                    writer.writerow([i,record['scene'],', '.join(sorted(record['cast'])),' / '.join(record['shots'])]+[scheduled[i-1]['schedule'].get(field,'') for field in fields])
+                    writer.writerow([i,record['scene'],', '.join(sorted(scheduled[i-1]['cast'])),' / '.join(record['shots'])]+[scheduled[i-1]['schedule'].get(field,'') for field in fields])
                 self._atomic_write(Path(filename), output.getvalue())
             else: self._atomic_write(Path(filename), '\n'.join(rows))
 
@@ -817,8 +907,9 @@ class ScreenwriterWindow(QMainWindow):
         source = self.editor.toPlainText(); scenes = production_scenes(source,self.mode)
         if not scenes: return
         dialog = QDialog(self); dialog.setWindowTitle('Shooting schedule'); dialog.resize(1050,570)
-        layout = QVBoxLayout(dialog); fields = ['Day','Date','Location','Call','Wrap','Notes']
+        layout = QVBoxLayout(dialog); fields = ['Day','Date','Location','Call','Wrap','Notes','Additional cast']
         table = QTableWidget(len(scenes), 2+len(fields)); table.setHorizontalHeaderLabels(['Scene','Cast']+fields); layout.addWidget(table)
+        layout.addWidget(QLabel('Use Additional cast for non-speaking roles, separated by commas.'))
         for row, scene in enumerate(scenes):
             for col, value in enumerate([scene['heading'], ', '.join(sorted(scene['cast']))]+[scene['schedule'].get(field,'') for field in fields]):
                 cell = QTableWidgetItem(str(value)); table.setItem(row,col,cell)
@@ -836,14 +927,124 @@ class ScreenwriterWindow(QMainWindow):
                 if not table.item(row,2).text():
                     locations.setdefault(location,str(len(locations)+1)); table.item(row,2).setText(locations[location])
         auto.clicked.connect(group_locations); layout.addWidget(auto)
+        planner_line = None
+        planner = {}
+        prefix = 'Production availability: '
+        for element in parse_fountain(source, self.mode)[1]:
+            if element.kind == 'note' and element.text.startswith(prefix):
+                try:
+                    previous = json.loads(element.text[len(prefix):])
+                    if isinstance(previous, dict):
+                        planner, planner_line = previous, element.line
+                except ValueError:
+                    pass
+                break
+
+        def plan_dates():
+            settings = QDialog(dialog)
+            settings.setWindowTitle('Plan by cast availability')
+            settings.resize(625, 420)
+            form = QFormLayout(settings)
+            first = QDateEdit()
+            last = QDateEdit()
+            for field, default in ((first, QDate.currentDate()), (last, QDate.currentDate().addDays(6))):
+                field.setDisplayFormat('yyyy-MM-dd')
+                field.setCalendarPopup(True)
+                key = 'start' if field is first else 'end'
+                saved = QDate.fromString(str(planner.get(key, '')), Qt.ISODate)
+                field.setDate(saved if saved.isValid() else default)
+            limit = QSpinBox()
+            limit.setRange(1, 99)
+            limit.setValue(planner.get('limit', 4) if isinstance(planner.get('limit'), int) else 4)
+            form.addRow('First shooting day', first)
+            form.addRow('Last shooting day', last)
+            form.addRow('Maximum scenes per day', limit)
+            guide = QLabel('List available dates or ranges (YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD), separated by commas. Leave blank for every day, or enter None for no days.')
+            guide.setWordWrap(True)
+            form.addRow(guide)
+            current = []
+            for row, scene in enumerate(scenes):
+                schedule = {field: table.item(row, col + 2).text() for col, field in enumerate(fields)}
+                extra = {name.strip().upper() for name in schedule['Additional cast'].split(',') if name.strip()}
+                current.append(dict(scene, schedule=schedule, cast=scene['speaking_cast'] | extra))
+            names = sorted(set().union(*(scene['cast'] for scene in current)))
+            cast_table = QTableWidget(len(names), 2)
+            cast_table.setHorizontalHeaderLabels(['Cast', 'Available dates'])
+            cast_table.horizontalHeader().setStretchLastSection(True)
+            saved_cast = planner.get('cast', {})
+            for row, name in enumerate(names):
+                cell = QTableWidgetItem(name)
+                cell.setFlags(cell.flags() & ~Qt.ItemIsEditable)
+                cast_table.setItem(row, 0, cell)
+                cast_table.setItem(row, 1, QTableWidgetItem(str(saved_cast.get(name, '')) if isinstance(saved_cast, dict) else ''))
+            form.addRow(cast_table)
+            preview = QPushButton('Fill undated scenes')
+            form.addRow(preview)
+
+            def assign():
+                start, end = first.date().toPython(), last.date().toPython()
+                span = (end - start).days
+                if not 0 <= span < 366:
+                    QMessageBox.warning(settings, 'Check shooting dates', 'Choose a date range of one to 366 days.')
+                    return
+                dates = [start + timedelta(days=offset) for offset in range(span + 1)]
+                entered = {name: cast_table.item(row, 1).text().strip() for row, name in enumerate(names)}
+                availability = {}
+                for name, value in entered.items():
+                    if not value:
+                        continue
+                    try:
+                        allowed = set()
+                        if value.casefold() != 'none':
+                            for part in value.split(','):
+                                bounds = part.strip().split('..', 1)
+                                day_from = date.fromisoformat(bounds[0].strip())
+                                day_to = date.fromisoformat(bounds[-1].strip())
+                                if day_from > day_to:
+                                    raise ValueError()
+                                allowed.update(day for day in dates if day_from <= day <= day_to)
+                        availability[name] = allowed
+                    except ValueError:
+                        QMessageBox.warning(settings, 'Check cast availability', f'Enter valid dates or ranges for {name}.')
+                        return
+                assigned, unassigned, conflicts = assign_scenes(current, dates, availability, limit.value())
+                used_days = sorted(set(assigned.values()) | {
+                    day for day in dates if any(scene['schedule']['Date'].strip() == day.isoformat()
+                                                for scene in current)})
+                day_numbers = {day: i for i, day in enumerate(used_days, 1)}
+                for row, day in assigned.items():
+                    table.item(row, 2).setText(str(day_numbers[day]))
+                    table.item(row, 3).setText(day.isoformat())
+                planner.update(start=start.isoformat(), end=end.isoformat(), limit=limit.value(), cast=entered)
+                messages = [f'Assigned {len(assigned)} of {len(assigned) + len(unassigned)} undated scenes.']
+                if unassigned:
+                    messages.append('Still undated: ' + ', '.join(str(row + 1) for row in unassigned))
+                if conflicts:
+                    messages.append('Existing dates to review: ' + ', '.join(str(row + 1) for row in conflicts))
+                summary.setText('\n'.join(messages))
+                settings.accept()
+
+            preview.clicked.connect(assign)
+            settings.exec()
+
+        planner_button = QPushButton('Plan by cast availability…')
+        planner_button.clicked.connect(plan_dates)
+        layout.addWidget(planner_button)
+        summary = QLabel()
+        summary.setWordWrap(True)
+        layout.addWidget(summary)
         button = QPushButton('Save schedule to project'); button.clicked.connect(dialog.accept); layout.addWidget(button)
         if dialog.exec() != QDialog.Accepted: return
         lines = source.split('\n')
+        if planner and planner_line is not None:
+            lines[planner_line] = '[[' + prefix + json.dumps(planner, ensure_ascii=False).replace(']', '\\u005d') + ']]'
         for row in reversed(range(len(scenes))):
             scene = scenes[row]; data = {field: table.item(row,col+2).text() for col,field in enumerate(fields)}
             note = '[[Schedule: '+json.dumps(data,ensure_ascii=False).replace(']', '\\u005d')+']]'
             if scene['schedule_line'] is None: lines.insert(scene['line']+1,note)
             else: lines[scene['schedule_line']] = note
+        if planner and planner_line is None:
+            lines.insert(scenes[0]['line'], '[[' + prefix + json.dumps(planner, ensure_ascii=False).replace(']', '\\u005d') + ']]')
         cursor = self.editor.textCursor(); cursor.select(QTextCursor.Document); cursor.insertText('\n'.join(lines))
 
     def _storyboard(self):
@@ -936,7 +1137,7 @@ class ScreenwriterWindow(QMainWindow):
     def _autosave(self):
         try:
             self._atomic_write(self.autosave, self.editor.toPlainText())
-            self._atomic_write(self.autosave.with_suffix('.json'),json.dumps({'mode':self.mode,'page_numbers':self.page_numbers,'include_title':self.include_title}))
+            self._atomic_write(self.autosave.with_suffix('.json'), json.dumps(self._project_settings()))
             if self.editor.document().isModified() and time.monotonic() - self._last_backup >= 300:
                 self._backup(self.editor.toPlainText())
                 self._last_backup = time.monotonic()

@@ -69,7 +69,8 @@ def parse_fountain(source: str, mode: str = 'Screenplay') -> tuple[dict[str, str
             previous = ""
             continue
         if stripped.startswith("="):
-            elements.append(Element("synopsis", stripped.lstrip("= "), index))
+            kind = "pagebreak" if re.fullmatch(r"={3,}", stripped) else "synopsis"
+            elements.append(Element(kind, stripped.lstrip("= "), index))
             previous = ""
             continue
         if stripped.startswith("[[") and stripped.endswith("]]"):
@@ -182,7 +183,7 @@ def to_fdx(source: str, mode: str = 'Screenplay', include_title: bool = True) ->
             ET.SubElement(paragraph, "Text").text = f"{key.title()}: {value}"
     content = ET.SubElement(root, "Content")
     def add(parent, element):
-        if element.kind in {"section", "synopsis", "note"}:
+        if element.kind in {"section", "synopsis", "note", "pagebreak"}:
             return
         text = element.text
         attrs = {"Type": TYPES.get(element.kind, "Action")}
@@ -194,7 +195,12 @@ def to_fdx(source: str, mode: str = 'Screenplay', include_title: bool = True) ->
             attrs = {"Style": style} if style else {}
             ET.SubElement(paragraph, "Text", attrs).text = value
 
+    start_page = False
     for item in _layout(elements):
+        if not isinstance(item, tuple) and item.kind == "pagebreak":
+            start_page = True
+            continue
+        count = len(content)
         if isinstance(item, tuple):
             dual = ET.SubElement(ET.SubElement(content, "Paragraph"), "DualDialogue")
             for speech in item:
@@ -202,6 +208,9 @@ def to_fdx(source: str, mode: str = 'Screenplay', include_title: bool = True) ->
                     add(dual, element)
         else:
             add(content, item)
+        if start_page and len(content) > count:
+            content[-1].set("StartsNewPage", "Yes")
+            start_page = False
     ET.indent(root)
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
 
@@ -246,6 +255,8 @@ def from_fdx(source: str) -> str:
         lines.append(text)
 
     for paragraph in root.findall("./Content/Paragraph"):
+        if paragraph.get("StartsNewPage") == "Yes":
+            lines.extend(("", "===", ""))
         dual = paragraph.find("DualDialogue")
         if dual is not None:
             characters = 0
@@ -264,8 +275,12 @@ def merge_fdx(original: bytes, before: str, after: str) -> bytes:
         raise ValueError("FDX with a document type declaration cannot be merged safely.")
     old_title, old_elements = parse_fountain(before)
     new_title, new_elements = parse_fountain(after)
-    old_elements = [item for item in old_elements if item.kind not in {"section", "synopsis", "note"}]
-    new_elements = [item for item in new_elements if item.kind not in {"section", "synopsis", "note"}]
+    hidden = {"section", "synopsis", "note"}
+    if ([item.kind for item in old_elements if item.kind not in hidden] !=
+            [item.kind for item in new_elements if item.kind not in hidden]):
+        raise ValueError("Changed paragraph types or page breaks cannot be merged safely.")
+    old_elements = [item for item in old_elements if item.kind not in hidden | {"pagebreak"}]
+    new_elements = [item for item in new_elements if item.kind not in hidden | {"pagebreak"}]
     if (len(old_elements) != len(new_elements) or
             any((a.kind, a.dual) != (b.kind, b.dual) for a, b in zip(old_elements, new_elements)) or
             old_title.keys() != new_title.keys()):
@@ -332,6 +347,8 @@ def to_html(source: str, mode: str = 'Screenplay', include_title: bool = True) -
         if isinstance(item, tuple):
             body.append('<div class="dual"><div>' + "".join(map(paragraph, item[0])) +
                         '</div><div>' + "".join(map(paragraph, item[1])) + '</div></div>')
+        elif item.kind == "pagebreak":
+            body.append('<div style="break-before:page"></div>')
         elif item.kind not in {"section", "synopsis", "note"}:
             body.append(paragraph(item))
     return ("<!doctype html><html><head><meta charset=\"utf-8\"><title>Screenplay</title>"
@@ -372,10 +389,13 @@ def to_pdf(source: str, target, layout_fdx: bytes | None = None, page_lines: dic
     width, height = letter
     layout = None
     styles = {}
+    header = dialogue_breaks = None
     if layout_fdx:
         root = ET.fromstring(layout_fdx)
         layout = root.find("PageLayout")
         styles = {node.get("Type"): node for node in root.findall("ElementSettings")}
+        header = root.find("HeaderAndFooter")
+        dialogue_breaks = root.find("MoresAndContinueds/DialogueBreaks")
 
     def number(value, default, minimum, maximum):
         try:
@@ -391,6 +411,18 @@ def to_pdf(source: str, target, layout_fdx: bytes | None = None, page_lines: dic
             height = 72 * number(size.get("Height"), height / 72, 5, 20)
     top_margin = number(layout.get("TopMargin") if layout is not None else None, 72, 18, 216)
     bottom_margin = number(layout.get("BottomMargin") if layout is not None else None, 72, 18, 216)
+    if height - top_margin - bottom_margin < 72:
+        top_margin = bottom_margin = 72
+    top = height - top_margin
+    leading_name = layout.get("DocumentLeading") if layout is not None else None
+    leading = {"Loose": 13.2, "Tight": 11.1, "Very Tight": 10.1, "VeryTight": 10.1}.get(leading_name, 12)
+    first_number = int(number(header.get("StartingPage") if header is not None else None, 1, 1, 9999))
+    show_header = page_numbers and (header is None or header.get("HeaderVisible") != "No")
+    header_margin = number(layout.get("HeaderMargin") if layout is not None else None, 36, 12, top_margin)
+    more = "(MORE)" if dialogue_breaks is None else (
+        dialogue_breaks.get("DialogueBottom", "(MORE)") if dialogue_breaks.get("BottomOfPage") != "No" else "")
+    continued = "(CONT'D)" if dialogue_breaks is None else (
+        dialogue_breaks.get("DialogueTop", "(CONT'D)") if dialogue_breaks.get("TopOfNext") != "No" else "")
     document = canvas.Canvas(str(target) if isinstance(target, Path) else target, pagesize=(width, height), pageCompression=1)
     document.setTitle(title.get("title", "Screenplay"))
     if title and include_title:
@@ -406,7 +438,7 @@ def to_pdf(source: str, target, layout_fdx: bytes | None = None, page_lines: dic
             document.drawRightString(width - 72, 100, title["draft date"])
         document.showPage()
     page = 1
-    y = height - top_margin
+    y = top
     locations = {"scene": (108, 432), "shot": (108, 432), "action": (108, 432),
                  "character": (252, 280), "dialogue": (180, 252), "parenthetical": (216, 216),
                  "transition": (108, 432), "centered": (108, 432), "lyric": (180, 252),
@@ -416,21 +448,26 @@ def to_pdf(source: str, target, layout_fdx: bytes | None = None, page_lines: dic
     elif mode == 'General':
         locations['general'] = (72,468)
 
+    def draw_number():
+        document.setFont("Courier", 12)
+        document.drawRightString(width - 72, height - header_margin, f"{first_number + page - 1}.")
+
+    if show_header and header is not None and header.get("HeaderFirstPage") == "Yes":
+        draw_number()
+
     def new_page():
         nonlocal page, y
         document.showPage()
         page += 1
-        y = height - top_margin
-        document.setFont("Courier", 12)
-        if page_numbers:
-            document.drawRightString(width - 72, height - 45, f"{page}.")
+        y = top
+        if show_header:
+            draw_number()
 
     def block(element: Element, column_width: float | None = None):
         x, available = locations.get(element.kind, (108, 432))
         spec = styles.get(TYPES.get(element.kind))
         paragraph_spec = spec.find("ParagraphSpec") if spec is not None else None
         font_spec = spec.find("FontSpec") if spec is not None else None
-        behavior = spec.find("Behavior") if spec is not None else None
         if paragraph_spec is not None:
             left = number(paragraph_spec.get("LeftIndent"), x / 72, 0.25, width / 72 - 1)
             right = number(paragraph_spec.get("RightIndent"), (x + available) / 72, left + .5, width / 72 - .25)
@@ -440,51 +477,79 @@ def to_pdf(source: str, target, layout_fdx: bytes | None = None, page_lines: dic
         size = number(font_spec.get("Size") if font_spec is not None else None, 12, 8, 18)
         spacing = number(paragraph_spec.get("Spacing") if paragraph_spec is not None else None, 1, .8, 3)
         alignment = paragraph_spec.get("Alignment") if paragraph_spec is not None else ""
-        align = {"Left": 0, "Center": 1, "Centered": 1, "Right": 2, "Justified": 4}.get(
+        align = {"Left": 0, "Center": 1, "Centered": 1, "Right": 2, "Justified": 4, "Full": 4}.get(
             alignment, 2 if element.kind == "transition" else 1 if element.kind == "centered" else 0)
         if mode == 'Theatre' and element.kind == 'character': align = 1
-        style = ParagraphStyle("script", fontName="Courier-Bold" if element.kind in {"scene", "character", "transition"} else "Courier",
-                               fontSize=size, leading=size * spacing, alignment=align)
-        content = html.escape(element.text) if mode == 'General' else _inline_html(element.text)
+        flags = font_spec.get("Style", "").split("+") if font_spec is not None else []
+        bold, italic = "Bold" in flags, "Italic" in flags
+        font = ("Courier-BoldOblique" if bold and italic else "Courier-Bold" if bold else
+                "Courier-Oblique" if italic else "Courier")
+        indent = number(paragraph_spec.get("FirstIndent") if paragraph_spec is not None else None, 0, -1, 1) * 72
+        style = ParagraphStyle("script", fontName=font, fontSize=size, leading=size * spacing * leading / 12,
+                               alignment=align, firstLineIndent=indent)
+        value = element.text.upper() if "AllCaps" in flags else element.text
+        content = html.escape(value) if mode == 'General' else _inline_html(value)
+        if "Underline" in flags:
+            content = f"<u>{content}</u>"
         paragraph = Paragraph(content or "&nbsp;", style)
         _, block_height = paragraph.wrap(available, height)
         before = number(paragraph_spec.get("SpaceBefore") if paragraph_spec is not None else None,
                         0 if element.kind in {"dialogue", "parenthetical"} else 12, 0, 72)
-        starts_page = behavior is not None and paragraph_spec is not None and paragraph_spec.get("StartsNewPage") == "Yes"
+        starts_page = paragraph_spec is not None and paragraph_spec.get("StartsNewPage") == "Yes"
         return paragraph, block_height, before, x, available, starts_page
 
-    def draw_block(element: Element):
+    def draw_block(element: Element, speaker: Element | None = None):
         nonlocal y
+
+        def next_page():
+            nonlocal y
+            if speaker is not None and more and y - leading >= bottom_margin:
+                document.setFont("Courier", 12)
+                document.drawString(locations["character"][0], y - leading, more)
+            new_page()
+            if speaker is not None and continued:
+                label, label_height, _, cue_x, _, _ = block(
+                    Element("character", f"{speaker.text} {continued}", speaker.line))
+                label.drawOn(document, cue_x, y - label_height)
+                y -= label_height
+
         paragraph, block_height, before, x, available, starts_page = block(element)
-        if starts_page and y < height - top_margin:
+        if starts_page and y < top:
             new_page()
+        before = before if y < top else 0
         if y - before - min(block_height, 24) < bottom_margin:
-            new_page()
+            next_page()
+            before = 0
         if page_lines is not None:
             page_lines[element.line] = page
         y -= before
-        pending = [paragraph]
-        while pending:
-            current = pending.pop(0)
+
+        current = paragraph
+        while True:
             _, current_height = current.wrap(available, height)
-            if current_height > y - bottom_margin:
-                parts = current.split(available, y - bottom_margin)
-                if len(parts) < 2:
-                    if y == height - top_margin:
-                        raise ValueError("A screenplay paragraph cannot fit on the selected page size.")
-                    new_page()
-                    pending.insert(0, current)
-                    continue
-                pending = parts + pending
+            room = y - bottom_margin
+            if current_height <= room:
+                current.drawOn(document, x, y - current_height)
+                y -= current_height
+                return
+            reserve = leading if speaker is not None and more else 0
+            parts = current.split(available, room - reserve) if room > reserve else []
+            if len(parts) < 2:
+                if y == top:
+                    raise ValueError("A screenplay paragraph cannot fit on the selected page size.")
+                next_page()
                 continue
-            current.drawOn(document, x, y - current_height)
-            y -= current_height
-            if pending:
-                new_page()
+            fragment, current = parts
+            _, fragment_height = fragment.wrap(available, height)
+            fragment.drawOn(document, x, y - fragment_height)
+            y -= fragment_height
+            next_page()
 
     items = [item for item in _layout(elements) if isinstance(item, tuple) or item.kind not in {"section", "synopsis", "note"}]
+    speaker = None
     for index, item in enumerate(items):
         if isinstance(item, tuple):
+            speaker = None
             columns = [[block(element, 205) for element in speech] for speech in item]
             needed = max(sum(block_height + before for _, block_height, before, *_ in column) for column in columns)
             if needed > height - top_margin - bottom_margin:
@@ -500,21 +565,48 @@ def to_pdf(source: str, target, layout_fdx: bytes | None = None, page_lines: dic
                     for element in speech:
                         page_lines[element.line] = page
             for x, column in zip((108, 333), columns):
-                top = y
+                column_y = y
                 for paragraph, block_height, before, *_ in column:
-                    top -= before
-                    paragraph.drawOn(document, x, top - block_height)
-                    top -= block_height
+                    column_y -= before
+                    paragraph.drawOn(document, x, column_y - block_height)
+                    column_y -= block_height
             y -= needed
             continue
-        if item.kind in {"scene", "character"} and index + 1 < len(items) and not isinstance(items[index + 1], tuple):
-            following = items[index + 1]
-            if (item.kind == "scene" and following.kind == "action" or
-                    item.kind == "character" and following.kind in {"dialogue", "parenthetical"}):
-                needed = sum(block(piece)[1] + block(piece)[2] for piece in (item, following))
-                if needed <= height - top_margin - bottom_margin and y - needed < bottom_margin:
+        if item.kind == "pagebreak":
+            speaker = None
+            if y < top and any(isinstance(piece, tuple) or piece.kind != "pagebreak" for piece in items[index + 1:]):
+                new_page()
+            if page_lines is not None:
+                page_lines[item.line] = page
+            continue
+        if item.kind == "character":
+            speaker = item
+            speech = []
+            for following in items[index + 1:]:
+                if isinstance(following, tuple) or following.kind not in {"parenthetical", "dialogue"}:
+                    break
+                speech.append(block(following))
+            if speech and y < top:
+                _, cue_height, cue_before, *_ = block(item)
+                total = cue_height + sum(part[1] + part[2] for part in speech)
+                first = speech[0]
+                minimum = cue_height + first[2] + min(first[1], first[0].style.leading * 2)
+                if items[index + 1].kind == "parenthetical" and len(speech) > 1:
+                    minimum = cue_height + first[1] + speech[1][2] + min(speech[1][1], speech[1][0].style.leading * 2)
+                needed = total if total <= top - bottom_margin else minimum + (leading if more else 0)
+                if y - cue_before - needed < bottom_margin:
                     new_page()
-        draw_block(item)
+        elif item.kind not in {"dialogue", "parenthetical"}:
+            speaker = None
+            if item.kind == "scene" and y < top and index + 1 < len(items):
+                following = items[index + 1]
+                if not isinstance(following, tuple) and following.kind == "action":
+                    _, heading_height, heading_before, *_ = block(item)
+                    paragraph, action_height, action_before, *_ = block(following)
+                    needed = heading_height + heading_before + action_before + min(action_height, paragraph.style.leading * 2)
+                    if y - needed < bottom_margin:
+                        new_page()
+        draw_block(item, speaker if mode == "Screenplay" and item.kind in {"dialogue", "parenthetical"} else None)
     document.save()
     return page
 

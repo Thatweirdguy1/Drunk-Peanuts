@@ -40,8 +40,8 @@ CUT TO:
 
 class ScreenplayTest(unittest.TestCase):
     def test_writer_project_modes_and_schedule_graph(self):
-        from PySide6.QtCore import QSettings
-        from PySide6.QtWidgets import QDialog, QTableWidget, QGraphicsView
+        from PySide6.QtCore import QDate, QSettings
+        from PySide6.QtWidgets import QDateEdit, QDialog, QLabel, QPushButton, QTableWidget, QGraphicsView
         QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder)
@@ -54,11 +54,27 @@ class ScreenplayTest(unittest.TestCase):
                 def schedule(dialog):
                     table=dialog.findChild(QTableWidget)
                     table.item(0,2).setText('1'); table.item(0,3).setText('2027-01-01'); table.item(0,7).setText('Bring [gear]')
+                    table.item(1,8).setText('NIGHT GUARD')
+                    next(button for button in dialog.findChildren(QPushButton) if button.text().startswith('Plan by')).click()
                     return QDialog.Accepted
-                with patch.object(QDialog,'exec',schedule): window._shooting_schedule()
+                def planner(dialog):
+                    start, end = dialog.findChildren(QDateEdit)
+                    start.setDate(QDate(2027, 1, 1))
+                    end.setDate(QDate(2027, 1, 2))
+                    availability = dialog.findChild(QTableWidget)
+                    for row in range(availability.rowCount()):
+                        if availability.item(row, 0).text() == 'NIGHT GUARD':
+                            availability.item(row, 1).setText('2027-01-02')
+                    next(button for button in dialog.findChildren(QPushButton) if button.text() == 'Fill undated scenes').click()
+                    return QDialog.Accepted
+                def execute(dialog):
+                    return planner(dialog) if dialog.windowTitle() == 'Plan by cast availability' else schedule(dialog)
+                with patch.object(QDialog,'exec',execute): window._shooting_schedule()
                 scenes=production_scenes(window.editor.toPlainText())
                 self.assertEqual(scenes[0]['schedule']['Notes'],'Bring [gear]')
                 self.assertEqual(scenes[0]['cast'],{'MAYA','LUKE'})
+                self.assertEqual(scenes[1]['schedule']['Date'], '2027-01-02')
+                self.assertIn('NIGHT GUARD', scenes[1]['cast'])
                 def graph(dialog):
                     self.assertGreater(len(dialog.findChild(QGraphicsView).scene().items()),4)
                     return QDialog.Rejected
@@ -71,6 +87,12 @@ class ScreenplayTest(unittest.TestCase):
                 self.assertEqual(parse_fountain('ACT I\n\n@MAYA\nHello','Theatre')[1][0].kind,'scene')
                 self.assertEqual(parse_fountain('INT. A - DAY','General')[1][0].kind,'general')
                 self.assertEqual(parse_fountain('CLOSE UP [[DP element: shot]]')[1][0].kind,'shot')
+                def preview(dialog):
+                    self.assertTrue(any((image := label.pixmap()) is not None and not image.isNull()
+                                        for label in dialog.findChildren(QLabel)))
+                    return QDialog.Rejected
+                with patch.object(QDialog, 'exec', preview):
+                    window._print_preview(True, False)
             finally:
                 window.editor.document().setModified(False); window.close()
 
@@ -159,6 +181,37 @@ class ScreenplayTest(unittest.TestCase):
             pages = [page.extract_text() for page in compact_pages]
             self.assertEqual(sum(page.count("Action number") for page in pages), 28)
             self.assertTrue(any("MAYA" in page and "Stay here." in page for page in pages))
+
+    def test_printed_dialogue_continues_and_explicit_breaks_round_trip(self):
+        import io
+        source = "@MAYA\n" + "The light follows the train around the bend. " * 100
+        source += "\n\n===\n\nEXT. DEPOT - DAY\n\nThe train stops."
+        output = io.BytesIO()
+        line_pages = {}
+        to_pdf(source, output, page_lines=line_pages)
+        pages = [page.extract_text() for page in PdfReader(output).pages]
+        self.assertIn("(MORE)", pages[0])
+        self.assertIn("MAYA (CONT'D)", pages[1])
+        self.assertEqual(sum(page.count("bend.") for page in pages), 100)
+        self.assertIn("EXT. DEPOT", pages[-1])
+        self.assertEqual(line_pages[5], len(pages))
+        self.assertIn("===", from_fdx(to_fdx(source)))
+
+    def test_schedule_assigns_cast_with_capacity_and_preserves_existing_dates(self):
+        from datetime import date
+        from shooting_schedule import assign_scenes
+        first, second, third = (date(2026, 12, day) for day in (24, 25, 26))
+        availability = {'A': {first, second}, 'B': {first, third}, 'C': {first, third}, 'D': {second}}
+        scenes = [{'cast': {member}, 'schedule': {}} for member in ('A', 'B', 'C', 'D')]
+        assigned, unassigned, conflicts = assign_scenes(scenes[:3], [first, second, third], availability, 1)
+        self.assertEqual((unassigned, conflicts), ([], []))
+        self.assertEqual(assigned[0], second)
+        scenes[3]['schedule']['Date'] = third.isoformat()
+        assigned, unassigned, conflicts = assign_scenes(scenes, [first, second, third], availability, 1)
+        self.assertEqual(len(assigned), 2)
+        self.assertEqual(len(unassigned), 1)
+        self.assertEqual(conflicts, [3])
+        self.assertNotIn(third, assigned.values())
 
     def test_parse_and_all_exports(self):
         title, elements = parse_fountain(SAMPLE)

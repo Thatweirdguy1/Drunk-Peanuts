@@ -44,6 +44,11 @@ def registration_values(executable):
         values.extend([(key, '', title), (key, 'Icon', f'"{executable}",0'),
                        (key, 'MultiSelectModel', 'Player'),
                        (key + '\\command', '', f'"{executable}" {argument} "%1"')])
+    convert_key = classes + '*\\shell\\DrunkPeanuts.Convert'
+    values.extend([(convert_key, '', 'Convert with Drunk Peanuts'),
+                   (convert_key, 'Icon', f'"{executable}",0'),
+                   (convert_key, 'MultiSelectModel', 'Single'),
+                   (convert_key + '\\command', '', f'"{executable}" --convert-in-app "%1"')])
     for extension in MEDIA_EXTENSIONS:
         values.extend([
             (classes + extension + '\\OpenWithProgids', 'FreeConvert.Media', ''),
@@ -110,7 +115,8 @@ def unregister(executable=None):
                     winreg.DeleteValue(key, name)
         except FileNotFoundError:
             pass
-    owned = ('Software\\Classes\\Directory\\shell\\DrunkPeanuts.Play', 'Software\\Classes\\Directory\\shell\\DrunkPeanuts.Enqueue',
+    owned = ('Software\\Classes\\*\\shell\\DrunkPeanuts.Convert',
+             'Software\\Classes\\Directory\\shell\\DrunkPeanuts.Play', 'Software\\Classes\\Directory\\shell\\DrunkPeanuts.Enqueue',
              'Software\\Classes\\FreeConvert.Media', 'Software\\Classes\\Applications\\LocalFileConverter.exe', 'Software\\FreeConvert', 'Software\\DrunkPeanuts', 'Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\LocalFileConverter.exe',
              *(f'Software\\Classes\\DrunkPeanuts.{w}' for w in WORKSPACE_EXTENSIONS),
              *(f'Software\\Classes\\Applications\\{launcher_name(w)}' for w in WORKSPACE_EXTENSIONS))

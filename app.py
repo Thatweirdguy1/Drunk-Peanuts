@@ -25,7 +25,7 @@ from converter import (available_formats, compress, convert, edit_image, extract
                        trim_media, zip_entries, pdfium_guard)
 from office_pdf import LEGACY_FORMATS, LIBREOFFICE_FORMATS, available_engines, resolve_engine
 
-VERSION = "0.35.1"
+VERSION = "0.36.0"
 
 
 def numbered_target(folder: Path, stem: str, suffix: str, reserved: set[str], pages: int = 1) -> Path:
@@ -717,6 +717,11 @@ class Window(QMainWindow):
             QMessageBox.warning(parent or self, "Could not create document", str(error))
 
     def open_arguments(self, arguments):
+        if arguments[:1] == ['--convert-in-app']:
+            self._show_converter_task(0)
+            self._add_files([Path(name) for name in arguments[1:]])
+            self.show()
+            return
         from windows_integration import WORKSPACE_EXTENSIONS
         workspace = None
         if arguments[:1] == ['--open-workspace']:
