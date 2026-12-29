@@ -19,6 +19,8 @@
 
 ## Writer workflows
 
+[Editable Writer design frames](https://www.figma.com/design/ndL8t4SGHu25HmLtNOc9e5?node-id=3-2) · [Writer concepts in Stitch](https://stitch.withgoogle.com/projects/11149927256888480804)
+
 **Print layout.** Open **Page settings → Preview printed pages**. The preview renders the same PDF generator as Export. The first script page is unnumbered by default. For imported FDX, Writer reads supported paper dimensions, margins, document leading, indents, paragraph alignment and spacing, font styles, starts-new-page options, page numbering and dialogue continuation settings. The Writer JSON project retains the imported FDX so that reopening the project retains those settings. Enter `===` on its own line for a forced break. Exact comparison with Final Draft requires a matching FDX and reference PDF from Final Draft. Writer uses Courier metrics and its own line and page breaking. Long dual dialogue, custom headers and proprietary font metrics can produce different pagination.
 
 **Shooting schedule.** In Writer, choose **Shooting schedule → Plan by cast availability**. Choose the shooting date range and maximum scenes per day. Enter the days or inclusive ranges each cast member can work, such as `2027-01-12, 2027-01-15..2027-01-17`. Blank means available throughout the range. Enter `None` for unavailable. Assign non-speaking roles in **Additional cast** before opening the planner. It fills undated scenes and reports scenes without feasible slots and existing dates that conflict. Save the schedule to keep the assignments and availability in the draft. Clear a scene's date to make it eligible for replanning.
