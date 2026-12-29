@@ -88,10 +88,15 @@ def _hyperlink(paragraph,text,url):
     node=OxmlElement('w:hyperlink');node.set(qn('r:id'),paragraph.part.relate_to(url,RT.HYPERLINK,is_external=True));run=OxmlElement('w:r');t=OxmlElement('w:t');t.text=text;run.append(t);node.append(run);paragraph._p.append(node)
 
 def _block(paragraph,block,document):
+    from office_pages_native import STYLE
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     fmt=block.blockFormat();paragraph.alignment=WD_ALIGN_PARAGRAPH.CENTER if fmt.alignment()&Qt.AlignHCenter else WD_ALIGN_PARAGRAPH.RIGHT if fmt.alignment()&Qt.AlignRight else WD_ALIGN_PARAGRAPH.LEFT
     if fmt.headingLevel():paragraph.style=f'Heading {min(3,fmt.headingLevel())}'
     if block.textList():paragraph.style='List Number' if block.textList().format().style().value<=-4 else 'List Bullet'
+    named = fmt.property(STYLE)
+    if named:
+        paragraph.style = named
+        paragraph.alignment = None
     if fmt.lineHeightType()==1 and fmt.lineHeight():paragraph.paragraph_format.line_spacing=fmt.lineHeight()/100
     if fmt.pageBreakPolicy()&QTextFormat.PageBreakFlag.PageBreak_AlwaysBefore:paragraph.paragraph_format.page_break_before=True
     if fmt.background().style()!=Qt.NoBrush:
@@ -107,7 +112,9 @@ def _block(paragraph,block,document):
                 blob=base64.b64decode(name.split(',',1)[1],validate=True);paragraph.add_run().add_picture(io.BytesIO(blob),width=Inches(max(1,image.width())/96))
             elif char.isAnchor() and char.anchorHref():_hyperlink(paragraph,fragment.text(),char.anchorHref())
             else:
-                run=paragraph.add_run(fragment.text());run.bold=char.fontWeight()>=700;run.italic=char.fontItalic();run.underline=char.fontUnderline();run.font.name=char.font().family() or 'Calibri';run.font.size=Pt(char.fontPointSize() or 12)
+                run=paragraph.add_run(fragment.text());run.bold=True if char.fontWeight()>=700 else None;run.italic=True if char.fontItalic() else None;run.underline=True if char.fontUnderline() else None
+                if not named:
+                    run.font.name=char.font().family() or 'Calibri';run.font.size=Pt(char.fontPointSize() or 12)
                 run.font.strike=char.fontStrikeOut();run.font.superscript=char.verticalAlignment()==QTextCharFormat.AlignSuperScript;run.font.subscript=char.verticalAlignment()==QTextCharFormat.AlignSubScript
                 if char.background().style()!=Qt.NoBrush:
                     shade=OxmlElement('w:shd');shade.set(qn('w:fill'),char.background().color().name()[1:]);run._r.get_or_add_rPr().append(shade)
@@ -115,9 +122,11 @@ def _block(paragraph,block,document):
         iterator+=1
 
 def write_rich_docx(pages,path):
+    from office_pages_native import SECTION, STYLE, apply_layout, apply_style_markers, define_styles, document_for, editor_blocks, mark_section, native_update, revisions
     original=Path(pages.imported_docx) if pages.imported_docx else None
     if original and path.resolve()==original.resolve() and pages.path is None:raise ValueError('Save an imported Word document to a new file.')
-    doc=Document(original) if original else Document()
+    doc=document_for(pages)
+    define_styles(doc, pages.new_word_styles)
     settings=getattr(pages,'page_settings',None)
     if settings:
         from docx.shared import Mm
@@ -127,11 +136,13 @@ def write_rich_docx(pages,path):
             section.orientation=WD_ORIENT.LANDSCAPE if settings['landscape'] else WD_ORIENT.PORTRAIT
             section.page_width=Mm(height if settings['landscape'] else width);section.page_height=Mm(width if settings['landscape'] else height)
             section.top_margin=section.bottom_margin=section.left_margin=section.right_margin=Mm(settings['margin'])
-    preserve_body=bool(original and pages.editor.toHtml()==getattr(pages,'original_body_html',None))
+    preserve_body=bool(original and (
+        native_update(pages, doc) or pages.editor.toHtml()==getattr(pages,'original_body_html',None)))
     if original and not preserve_body:
         # Existing unsupported fields/objects must not disappear during rich editing.
-        bad=[el for el in doc.element.body.iter() if el.tag.rsplit('}',1)[-1] in {'fldChar','instrText','object','sdt','chart'}]
-        if bad:raise ValueError('This Word file contains fields or advanced objects. Save an HTML copy for rich editing; the source remains intact.')
+        bad=[el for el in doc.element.body.iter() if el.tag.rsplit('}',1)[-1] in {'fldChar','instrText','object','sdt','chart','oMath','commentRangeStart','footnoteReference','endnoteReference'}]
+        if bad or revisions(doc) or len(doc.sections) > 1:
+            raise ValueError('This Word file contains advanced structures that Pages cannot rebuild safely. The source remains intact.')
         for child in list(doc.element.body):
             if child.tag!=qn('w:sectPr'):doc.element.body.remove(child)
     iterator=pages.editor.document().rootFrame().begin()
@@ -145,8 +156,17 @@ def write_rich_docx(pages,path):
                     while current.isValid() and current.position()<=end:
                         _block(p,current,pages.editor.document());current=current.next()
                         if current.position()<=end:p=table.cell(row,col).add_paragraph()
-        elif block.isValid():_block(doc.add_paragraph(style='List Bullet' if block.textList() else None),block,pages.editor.document())
+        elif block.isValid():
+            if block.blockFormat().hasProperty(SECTION):
+                if not doc.paragraphs:
+                    raise ValueError('A section break needs a preceding paragraph.')
+                mark_section(doc, doc.paragraphs[-1], block.blockFormat().property(SECTION))
+            _block(doc.add_paragraph(style='List Bullet' if block.textList() else None),block,pages.editor.document())
         iterator+=1
+    for index, section_settings in pages.section_styles.items():
+        if index >= len(doc.sections):
+            raise ValueError('The selected section no longer exists.')
+        apply_layout(doc.sections[index], section_settings)
     if getattr(pages,'header_footer',None) and getattr(pages,'header_footer_changed',False):
         from office_headers import apply_headers
         apply_headers(doc,pages.header_footer)
@@ -160,20 +180,48 @@ def write_rich_docx(pages,path):
     pages.original_body_html=pages.editor.toHtml()
     pages.header_footer_changed=False
     pages.pending_properties={}
+    if pages.track_author or pages.native_pages_data or pages.section_styles or any(
+            block.blockFormat().hasProperty(SECTION) or block.blockFormat().hasProperty(STYLE)
+            for block in editor_blocks(pages)):
+        pages._reset_native_pages()
+        pages.editor.setHtml(docx_html(doc))
+        apply_style_markers(pages, doc)
+        pages.original_body_html=pages.editor.toHtml()
+        pages.original_paragraphs=[p.text for p in doc.paragraphs]
+        pages.editor.document().setModified(False)
+        pages.rich_changed=False
+        pages.docx_loaded_rich=True
 
 def docx_html(doc):
     from docx.text.paragraph import Paragraph
+    from docx.text.run import Run
     from docx.table import Table
     def paragraph_html(paragraph):
+        chain=[]
+        style=paragraph.style
+        visited=set()
+        while style is not None and style.style_id not in visited:
+            visited.add(style.style_id)
+            chain.append(style)
+            style=style.base_style
+
+        def inherited(direct, source, attribute):
+            if direct is not None:
+                return direct
+            return next((value for item in chain
+                         if (value := getattr(getattr(item, source), attribute)) is not None), None)
+
         parts=[]
         for item in paragraph.iter_inner_content():
             runs=[item] if hasattr(item,'font') else item.runs
             for run in runs:
                 font=run.font;style=''
-                if font.name:style+='font-family:'+html.escape(font.name,quote=True)+';'
-                if font.size:style+=f'font-size:{font.size.pt}pt;'
-                if font.bold:style+='font-weight:bold;'
-                if font.italic:style+='font-style:italic;'
+                family=inherited(font.name,'font','name')
+                size=inherited(font.size,'font','size')
+                if family:style+='font-family:'+html.escape(family,quote=True)+';'
+                if size:style+=f'font-size:{size.pt}pt;'
+                if inherited(font.bold,'font','bold'):style+='font-weight:bold;'
+                if inherited(font.italic,'font','italic'):style+='font-style:italic;'
                 decorations=('underline ' if font.underline else '')+('line-through' if font.strike else '')
                 if decorations:style+='text-decoration:'+decorations.strip()+';'
                 if font.superscript:style+='vertical-align:super;'
@@ -192,9 +240,24 @@ def docx_html(doc):
                         image=doc.part.related_parts[rid]
                         if image.content_type.startswith('image/'):
                             parts.append('<img width="420" src="data:'+image.content_type+';base64,'+base64.b64encode(image.blob).decode()+'">')
-        name=paragraph.style.name if paragraph.style else '';tag='h'+name[-1] if name in ('Heading 1','Heading 2','Heading 3') else 'p'
-        align={1:'center',2:'right',3:'justify'}.get(paragraph.alignment,'left');spacing=paragraph.paragraph_format.line_spacing
+        if paragraph._p.findall(qn('w:ins')) or paragraph._p.findall(qn('w:del')):
+            written = []
+            for child in paragraph._p:
+                if child.tag == qn('w:r'):
+                    written.append(html.escape(Run(child, paragraph).text))
+                elif child.tag == qn('w:ins'):
+                    text = ''.join(Run(run, paragraph).text for run in child.findall(qn('w:r')))
+                    written.append('<span style="color:#276748;text-decoration:underline">' + html.escape(text) + '</span>')
+            parts = written
+        name=paragraph.style.name if paragraph.style else ''
+        heading=next((item.name[-1] for item in chain if item.name in {f'Heading {i}' for i in range(1,7)}),None)
+        tag='h'+heading if heading else 'p'
+        align={1:'center',2:'right',3:'justify'}.get(inherited(paragraph.alignment,'paragraph_format','alignment'),'left')
+        spacing=inherited(paragraph.paragraph_format.line_spacing,'paragraph_format','line_spacing')
         css='text-align:'+align+';'
+        for attribute, side in (('space_before','top'),('space_after','bottom'),('left_indent','left'),('right_indent','right')):
+            value=inherited(getattr(paragraph.paragraph_format,attribute),'paragraph_format',attribute)
+            if value is not None:css+=f'margin-{side}:{value.pt:g}pt;'
         if paragraph.paragraph_format.page_break_before:css+='page-break-before:always;'
         if isinstance(spacing,float):css+=f'line-height:{spacing*100:g}%;'
         content=''.join(parts) or '<br>'

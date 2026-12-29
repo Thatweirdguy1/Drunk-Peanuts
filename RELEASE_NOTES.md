@@ -1,3 +1,11 @@
+# 0.37.0 — Pages Word interoperability
+
+- Apply existing Word paragraph styles or create a named style based on one already in the file.
+- Insert continuous and next-page section breaks. Set each section's paper size, orientation, margins and columns.
+- Track inline text edits under a revision author and review saved insertions and deletions. Pages writes native DOCX revisions that Word can accept or reject.
+- Verified in installed Microsoft Word 16 with a synthetic DOCX that Word opened and resaved, including a custom style, two mixed-layout sections and tracked text edits.
+- [Pages scope and usage](https://github.com/Thatweirdguy1/Drunk-Peanuts/blob/main/docs/PAGES_037.md)
+
 # 0.36.0 — Writer print and production planning
 
 - Preview the actual Writer PDF before exporting. Supported FDX page geometry, paragraph formatting, line spacing and page numbering carry through, including when the draft is saved as a Writer project.

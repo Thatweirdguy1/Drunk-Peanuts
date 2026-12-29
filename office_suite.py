@@ -107,7 +107,16 @@ class Pages(Workspace):
         setup_header_tools(self)
         from office_productivity import setup_productivity
         setup_productivity(self)
+        from office_pages_native import setup_native_pages
+        setup_native_pages(self)
         self.editor.document().setModified(False)
+
+    def _reset_native_pages(self):
+        self.native_pages_data = None
+        self.section_styles.clear()
+        self.new_word_styles.clear()
+        self.track_author = ''
+        self.track_button.setText('Track Changes…')
 
     @Slot(str)
     def _set_editor_font(self, font):
@@ -145,6 +154,7 @@ class Pages(Workspace):
         self.path = None
         self.imported_docx = None
         self.original_paragraphs = []
+        self._reset_native_pages()
         self.editor.clear()
         self.page_settings=None
         self.header_footer=None;self.header_footer_changed=False;self.original_body_html=None
@@ -168,6 +178,7 @@ class Pages(Workspace):
         if not path or not self._can_close():
             return
         def read():
+            self._reset_native_pages()
             self.page_settings=None
             self.header_footer=None
             self.header_footer_changed=False
@@ -180,6 +191,8 @@ class Pages(Workspace):
                 self.original_paragraphs = [p.text for p in doc.paragraphs]
                 from office_documents import docx_html
                 self.editor.setHtml(docx_html(doc))
+                from office_pages_native import apply_style_markers
+                apply_style_markers(self, doc)
                 from office_headers import load_headers
                 load_headers(self,doc)
                 self.rich_changed=False
@@ -209,6 +222,8 @@ class Pages(Workspace):
             self.report(lambda: self._write(path))
 
     def _write(self, path):
+        if path.suffix.lower() != '.docx' and (self.track_author or self.native_pages_data or self.section_styles or self.new_word_styles):
+            raise ValueError('Save as DOCX to retain section settings and revisions.')
         if self.pending_properties and path.suffix.lower()!='.docx':raise ValueError('Save as DOCX to retain pending document properties.')
         if self.header_footer and path.suffix.lower() in ('.html','.htm','.txt'):raise ValueError('Save as DOCX or export PDF to retain header/footer and page numbers.')
         if path.suffix.lower()=='.docx' and self.imported_docx and self.docx_loaded_rich and not self.editor.document().isModified() and not self.rich_changed:
@@ -278,6 +293,19 @@ class Pages(Workspace):
         path = pick_save(self, "Export PDF", "PDF (*.pdf)")
         if path:
             def write():
+                from office_pages_native import SECTION, document_for, editor_blocks
+                native_layout = (self.section_styles or
+                                 any(block.blockFormat().hasProperty(SECTION) for block in editor_blocks(self)) or
+                                 (self.imported_docx and len(document_for(self).sections) > 1))
+                if native_layout:
+                    if not self.imported_docx or self.editor.document().isModified():
+                        raise ValueError('Save the DOCX before exporting its section layout.')
+                    from office_pdf import export_pdf, resolve_engine
+                    engine = resolve_engine(self.imported_docx, 'auto')
+                    if engine == 'built-in':
+                        raise ValueError('Export this section layout using Microsoft Word or LibreOffice.')
+                    export_pdf(self.imported_docx, path, engine)
+                    return
                 printer = QPrinter(QPrinter.HighResolution)
                 printer.setOutputFormat(QPrinter.PdfFormat)
                 printer.setOutputFileName(str(path))
