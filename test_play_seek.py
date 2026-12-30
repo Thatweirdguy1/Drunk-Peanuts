@@ -11,7 +11,7 @@ from watchit import WatchIT
 class PlaySeekTest(unittest.TestCase):
     def test_rapid_jumps_are_bounded_and_cancelled_when_switching(self):
         app = QApplication.instance() or QApplication([])
-        window = WatchIT()
+        window = WatchIT(deferred=True)
         window.timer.stop()
         try:
             window.vlc = SimpleNamespace(State=SimpleNamespace(Playing=1, Paused=2))

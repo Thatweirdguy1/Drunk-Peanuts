@@ -1,4 +1,4 @@
-# 0.38.1 — Pages review, Explorer and Play reliability
+# 0.38.2 — Pages review, Explorer and Play reliability
 
 - Edit in a live paginated view and jump to a page from the command palette.
 - Add anchored Word comments, jump to their anchors, and remove comments. Review tracked formatting and whole-paragraph insertions and deletions in DOCX.
