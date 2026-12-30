@@ -2,7 +2,6 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from watchit import WatchIT
@@ -24,12 +23,15 @@ class PlaySeekTest(unittest.TestCase):
             window._skip(10000)
             window._skip(10000)
             window.player.set_time.assert_not_called()
-            QTest.qWait(150)
+            self.assertTrue(window.seek_timer.isActive())
+            window.seek_timer.stop()
+            window._commit_seek()
             window.player.set_time.assert_called_once_with(29999)
             window.player.set_time.reset_mock()
             window._skip(-10000)
             window._cancel_seek()
-            QTest.qWait(150)
+            self.assertFalse(window.seek_timer.isActive())
+            window._commit_seek()
             window.player.set_time.assert_not_called()
         finally:
             window.close()
