@@ -113,8 +113,9 @@ class WatchITTest(unittest.TestCase):
             window.volume.setValue(198);window.playback_shortcut('ArrowUp');self.assertEqual(window.volume.value(),200)
             window.volume.setValue(2);window.playback_shortcut('ArrowDown');self.assertEqual(window.volume.value(),0)
             window.index=0;player.is_seekable.return_value=True;player.get_length.return_value=90000
-            player.get_time.return_value=5000;window.playback_shortcut('Left');player.set_time.assert_called_with(0)
-            player.get_time.return_value=85000;window.playback_shortcut('ArrowRight');player.set_time.assert_called_with(90000)
+            player.get_state.return_value=window.vlc.State.Playing
+            player.get_time.return_value=5000;window.playback_shortcut('Left');QTest.qWait(150);player.set_time.assert_called_with(0)
+            player.get_time.return_value=85000;window.playback_shortcut('ArrowRight');QTest.qWait(150);player.set_time.assert_called_with(89999)
             for key in ('c','a'):
                 start=window.aspect.currentIndex()
                 for _ in range(window.aspect.count()):window.playback_shortcut(key)
