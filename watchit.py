@@ -87,6 +87,15 @@ class EngineLoader(QThread):
             self.failed.emit(str(error))
 
 
+class PlaybackStop(QThread):
+    def __init__(self, player, parent):
+        super().__init__(parent)
+        self.player = player
+
+    def run(self):
+        self.player.stop()
+
+
 class MediaScanner(QThread):
     ready = Signal(object, bool)
     failed = Signal(str)
@@ -152,6 +161,9 @@ class WatchIT(QMainWindow):
         self.restore_paused = False
         self.last_saved = 0
         self.active_path = None
+        self.stop_worker = None
+        self.after_stop = None
+        self.close_after_stop = False
         self.external_subtitle = None
         self.repeat_range = None
         self.seek_target = None
@@ -260,13 +272,13 @@ class WatchIT(QMainWindow):
         for rate in (step / 4 for step in range(1, 17)):
             self.speed.addItem(f"{rate:g}×", rate)
         self.speed.setCurrentIndex(3)
-        self.speed.currentIndexChanged.connect(lambda: self.player.set_rate(self.speed.currentData()))
+        self.speed.currentIndexChanged.connect(lambda: self.player.set_rate(self.speed.currentData()) if self.player is not None else None)
         options.addRow("Speed", self.speed)
         self.aspect = QComboBox()
         for label, ratio in (("Auto", None), ("16:9", "16:9"), ("4:3", "4:3"),
                              ("21:9", "21:9"), ("1:1", "1:1"), ("9:16", "9:16")):
             self.aspect.addItem(label, ratio)
-        self.aspect.currentIndexChanged.connect(lambda: self.player.video_set_aspect_ratio(self.aspect.currentData()))
+        self.aspect.currentIndexChanged.connect(lambda: self.player.video_set_aspect_ratio(self.aspect.currentData()) if self.player is not None else None)
         options.addRow("Aspect", self.aspect)
         self.subtitles = QComboBox()
         self.subtitles.currentIndexChanged.connect(self._subtitle)
@@ -537,13 +549,21 @@ class WatchIT(QMainWindow):
         except RuntimeError as error: QMessageBox.warning(self,'Subtitle appearance',str(error)); return
         old_player,old_instance=self.player,self.instance
         state=old_player.get_state(); resume=state in (self.vlc.State.Playing,self.vlc.State.Paused)
-        self._remember(); index=self.index; repeated=self.repeat_range
-        old_player.stop(); self.set_engine(engine); self.active_path=None
-        if resume and 0<=index<len(self.files):
-            self._play(index); self.repeat_range=repeated; self.restore_paused=state==self.vlc.State.Paused
-        else: self.index=-1
-        old_player.release(); old_instance.release()
-        self.show_playback_notice('Subtitle appearance applied')
+        index, repeated = self.index, self.repeat_range
+
+        def apply():
+            self.set_engine(engine)
+            old_player.release()
+            old_instance.release()
+            if resume and 0 <= index < len(self.files) and not self.close_after_stop:
+                self._play(index)
+                self.repeat_range = repeated
+                self.restore_paused = state == self.vlc.State.Paused
+            else:
+                self.index = -1
+            self.show_playback_notice('Subtitle appearance applied')
+
+        self._stop_player(apply)
 
     def _video_adjustments(self):
         dialog = QDialog(self); dialog.setWindowTitle('Video adjustments'); dialog.resize(560,470)
@@ -818,13 +838,21 @@ class WatchIT(QMainWindow):
         self.queue_count.setText('0 tracks')
 
     def _play(self, index):
-        if self.player is None or not 0 <= index < len(self.files):
+        if self.close_after_stop or not 0 <= index < len(self.files):
+            return
+        if self.stop_worker is not None:
+            if self.after_stop is None:
+                self.after_stop = lambda: self._play(index)
+            return
+        if self.player is None:
             return
         path = self.files[index]
         if not path.is_file():
             self.statusBar().showMessage(f"File is no longer available: {path.name}")
             return
-        self._remember()
+        if self.active_path is not None:
+            self._stop_player(lambda: self._play(index))
+            return
         self._cancel_seek()
         self.index = index
         self.active_path = path
@@ -838,7 +866,6 @@ class WatchIT(QMainWindow):
         if 'audio_delay' in preferences: self.audio_sync.setValue(preferences.pop('audio_delay'))
         if 'subtitle_delay' in preferences: self.subtitle_sync.setValue(preferences.pop('subtitle_delay'))
         self.pending_resume = preferences or None
-        self.player.stop()
         media = self.instance.media_new_path(str(path))
         if sys.platform == "win32":
             mode = 'any' if self.media_settings.value('play/hardware_decode', False, type=bool) else 'none'
@@ -869,6 +896,9 @@ class WatchIT(QMainWindow):
             return
         if self.player.is_playing():
             self.player.pause()
+        elif self.active_path is None and 0 <= self.index < len(self.files):
+            self.active_path = self.files[self.index]
+            self.player.play()
         elif self.index >= 0:
             self.player.play()
         elif self.files:
@@ -877,12 +907,47 @@ class WatchIT(QMainWindow):
     def stop(self):
         if self.player is None:
             return
-        self._remember()
-        self._cancel_seek()
-        self.player.stop()
+        self._stop_player()
         self.seek.setValue(0)
         self.time_label.setText("00:00:00 / 00:00:00")
         icon_button(self.play_button, "Play (Space)", "play")
+
+    def _stop_player(self, after=None):
+        if self.player is None or self.active_path is None:
+            if after is not None:
+                after()
+            return
+        self._remember()
+        self._cancel_seek()
+        self.active_path = None
+        self.pending_resume = None
+        self.restore_paused = False
+        self.repeat_range = None
+        if sys.platform != "win32":
+            self.player.stop()
+            if after is not None:
+                after()
+            return
+        # VLC can synchronously wait for its child HWND to shut down. Keep
+        # the GUI event loop and the video surface alive until it finishes.
+        self.after_stop = after
+        self.stop_worker = PlaybackStop(self.player, self)
+        self.player = None
+        self._enable_playback(False)
+        self.stop_worker.finished.connect(self._player_stopped)
+        self.stop_worker.start()
+
+    def _player_stopped(self):
+        worker, self.stop_worker = self.stop_worker, None
+        self.player = worker.player
+        worker.deleteLater()
+        self._enable_playback(True)
+        after, self.after_stop = self.after_stop, None
+        if after is not None:
+            after()
+        if self.close_after_stop:
+            self.close_after_stop = False
+            self.close()
 
     def previous(self):
         if self.files:
@@ -1091,6 +1156,8 @@ class WatchIT(QMainWindow):
             self.player.set_time(target)
 
     def _tracks(self):
+        if self.player is None:
+            return
         # Reapply after output creation; VLC can reset an early volume request.
         self._volume_changed(self.volume.value())
         self.player.audio_set_mute(self.mute.isChecked())
@@ -1143,7 +1210,8 @@ class WatchIT(QMainWindow):
 
     def _device(self):
         device = self.devices.currentData()
-        self.player.audio_output_device_set(None, device)
+        if self.player is not None:
+            self.player.audio_output_device_set(None, device)
 
     def load_subtitles(self):
         name, _ = QFileDialog.getOpenFileName(self, "Load subtitles", "", "Subtitle files (*.srt *.ass *.ssa *.sub *.vtt *.txt);;All files (*)")
@@ -1201,6 +1269,12 @@ class WatchIT(QMainWindow):
             self.scanner.finished.connect(self.close)
             event.ignore()
             return
+        if self.stop_worker is not None or (sys.platform == "win32" and self.active_path is not None):
+            self.close_after_stop = True
+            if self.stop_worker is None:
+                self._stop_player()
+            event.ignore()
+            return
         self.exit_fullscreen()
         self.exit_pip()
         self.options_scroll.hide()
@@ -1209,9 +1283,7 @@ class WatchIT(QMainWindow):
         self._cancel_seek()
         if self.thumbnail_process.state() != QProcess.NotRunning:
             self.thumbnail_process.kill(); self.thumbnail_process.waitForFinished(1000)
-        if self.player is not None:
-            self._remember()
-            self.player.stop()
+        self._stop_player()
         super().closeEvent(event)
 
     def showEvent(self, event):

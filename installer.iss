@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.38.3"
+  #define AppVersion "0.38.4"
 #endif
 #ifndef PackageDir
   #define PackageDir "dist\ui-021\LocalFileConverter"

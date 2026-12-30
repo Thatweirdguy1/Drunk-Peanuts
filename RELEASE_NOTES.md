@@ -1,3 +1,8 @@
+# 0.38.4 — Play shutdown freeze on Windows
+
+- Keep the Play window responsive while VLC stops an active video. The native video surface stays alive until VLC finishes releasing it, including during track changes, closing the player, and subtitle renderer reloads.
+- Verified playback, forward and backward seeking, pause, stop, restart, and close on local H.264 and HEVC movie files.
+
 # 0.38.3 — Pages review, Explorer and Play reliability
 
 - Edit in a live paginated view and jump to a page from the command palette.

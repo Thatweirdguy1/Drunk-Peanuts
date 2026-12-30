@@ -25,7 +25,7 @@ from converter import (available_formats, compress, convert, edit_image, extract
                        trim_media, zip_entries, pdfium_guard)
 from office_pdf import LEGACY_FORMATS, LIBREOFFICE_FORMATS, available_engines, resolve_engine
 
-VERSION = "0.38.3"
+VERSION = "0.38.4"
 
 
 def numbered_target(folder: Path, stem: str, suffix: str, reserved: set[str], pages: int = 1) -> Path:
@@ -773,7 +773,7 @@ class Window(QMainWindow):
     def _queue_play(self, names, enqueue=False):
         names = [Path(name).resolve() for name in names if not str(name).startswith('--')]
         self._watchit()
-        if self.watchit.player is None:
+        if self.watchit.player is None and self.watchit.stop_worker is None:
             self.pending_media.append((names, enqueue))
         elif names:
             self.watchit.add_media(names, autoplay=not enqueue)
