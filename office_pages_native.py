@@ -95,22 +95,21 @@ def native_update(pages, doc):
                       if block.blockFormat().hasProperty(SECTION)]
     texts = [block.text() for block in blocks]
     before = pages.original_paragraphs
-    if styles or section_breaks or pages.track_author:
+    if (styles and not pages.track_author) or section_breaks:
         if doc.tables or len(doc.paragraphs) != len(blocks):
             raise ValueError('Native style, section and tracking edits require an unchanged body paragraph structure in imported DOCX files.')
         if not pages.track_author and (texts != before or pages.editor.toHtml() != pages.original_body_html):
             raise ValueError('Save body edits before applying native styles or section breaks to this imported document.')
-        for index, name in styles:
-            doc.paragraphs[index].style = name
+        if not pages.track_author:
+            for index, name in styles:
+                doc.paragraphs[index].style = name
         for index, mode in section_breaks:
             mark_section(doc, doc.paragraphs[index - 1], mode)
     if pages.track_author:
-        if revisions(doc):
-            raise ValueError('Resolve existing revisions before adding tracked edits in Pages.')
-        counter = iter(range(1, 2**31))
-        for paragraph, old, new in zip(doc.paragraphs, before, texts):
-            if old != new:
-                add_revision_text(paragraph, old, new, pages.track_author, lambda: next(counter))
+        if section_breaks or pages.section_styles:
+            raise ValueError('Save section changes in a separate editing session.')
+        from office_pages_revisions import export_tracked_pages
+        export_tracked_pages(pages, doc, blocks)
         if doc.settings.element.find(qn('w:trackRevisions')) is None:
             marker = OxmlElement('w:trackRevisions')
             doc.settings.element.insert_element_before(marker, 'w:doNotTrackMoves', 'w:doNotTrackFormatting',
@@ -312,7 +311,9 @@ def track(pages):
         raise ValueError('Track Changes requires an unrevised document with top-level paragraphs.')
     author, ok = QInputDialog.getText(pages, 'Track Changes', 'Revision author')
     if ok and author.strip():
+        from office_pages_revisions import format_snapshot
         pages.track_author = author.strip()
+        pages.tracked_formats = [format_snapshot(block) for block in editor_blocks(pages)]
         pages.track_button.setText(f'Track Changes: {pages.track_author}')
         pages.rich_changed = True
 
@@ -321,7 +322,8 @@ def review(pages):
     if pages.editor.document().isModified():
         raise ValueError('Save current edits before opening the revision review.')
     doc = document_for(pages)
-    changes = revisions(doc)
+    from office_pages_revisions import resolve_extended_revision, review_items
+    changes = review_items(doc, revisions(doc))
     if not changes:
         raise ValueError('This document has no saved revisions to review.')
     dialog = QDialog(pages)
@@ -329,8 +331,17 @@ def review(pages):
     layout = QVBoxLayout(dialog)
     listing = QListWidget()
     for node in changes:
-        snippet = ''.join(child.text or '' for child in node.iter() if child.tag in (qn('w:t'), qn('w:delText')))[:100]
-        listing.addItem(f"{node.tag.split('}')[-1]} · {node.get(qn('w:author'), 'Unknown author')} · {snippet}")
+        kind = node.tag.split('}')[-1]
+        paragraph = node
+        while paragraph is not None and paragraph.tag != qn('w:p'):
+            paragraph = paragraph.getparent()
+        paragraph_mark = node.getparent().tag == qn('w:rPr') and kind in {'ins', 'del'}
+        content = paragraph if paragraph is not None and (paragraph_mark or kind.endswith('PrChange')) else node
+        snippet = ''.join(child.text or '' for child in content.iter() if child.tag in (qn('w:t'), qn('w:delText')))[:100]
+        label = {'ins': 'Inserted paragraph' if paragraph_mark else 'Inserted text',
+                 'del': 'Deleted paragraph' if paragraph_mark else 'Deleted text',
+                 'rPrChange': 'Character formatting', 'pPrChange': 'Paragraph formatting'}.get(kind, kind)
+        listing.addItem(f"{label} · {node.get(qn('w:author'), 'Unknown author')} · {snippet}")
     layout.addWidget(listing)
     status = QLabel()
     status.setWordWrap(True)
@@ -343,7 +354,8 @@ def review(pages):
         if row < 0:
             return
         try:
-            resolve_revision(changes[row], accept)
+            if not resolve_extended_revision(changes[row], accept):
+                resolve_revision(changes[row], accept)
         except ValueError as error:
             status.setText(str(error))
             return
@@ -376,12 +388,19 @@ def review(pages):
 
 
 def setup_native_pages(pages):
+    from office_pages_comments import add_comment, show_comments
     pages.native_pages_data = None
     pages.section_styles = {}
     pages.new_word_styles = {}
     pages.track_author = ''
+    pages.tracked_formats = []
+    pages.comment_author = ''
     command(pages, 'Home', 'Paragraph styles…', lambda: paragraph_styles(pages), 'title')
     command(pages, 'Layout', 'Section break…', lambda: section_break(pages))
     command(pages, 'Layout', 'Section layout…', lambda: section_layout(pages))
     pages.track_button = command(pages, 'Review', 'Track Changes…', lambda: track(pages))
     command(pages, 'Review', 'Review Word revisions…', lambda: review(pages))
+    command(pages, 'Review', 'New Word comment…', lambda: add_comment(pages), shortcut='Ctrl+Alt+M')
+    command(pages, 'Review', 'Word comments…', lambda: show_comments(pages))
+    command(pages, 'View', 'Toggle paginated editing', pages.toggle_pagination)
+    command(pages, 'View', 'Go to page…', pages.go_to_page)

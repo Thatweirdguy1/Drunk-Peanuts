@@ -22,6 +22,9 @@ class WindowsIntegrationTest(unittest.TestCase):
         self.assertIn(('Software\\Classes\\Applications\\LocalFileConverter.exe', 'NoOpenWith', ''), values)
         self.assertIn(('Software\\Classes\\*\\shell\\DrunkPeanuts.Convert\\command', '',
                        f'"{executable}" --convert-in-app "%1"'), values)
+        self.assertIn(('Software\\Classes\\.pdf\\OpenWithProgids', 'DrunkPeanuts.Pages', ''), values)
+        self.assertIn(('Software\\Classes\\SystemFileAssociations\\.pdf\\shell\\DrunkPeanuts.Open.Pages\\command', '',
+                       f'"{executable.parent / launcher_name("Pages")}" "%1"'), values)
 
     def test_convert_verb_queues_media_instead_of_opening_play(self):
         import os

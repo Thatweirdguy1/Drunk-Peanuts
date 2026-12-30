@@ -74,7 +74,7 @@ class WorkspaceBridge(QObject):
         editor = getattr(w, 'editor', getattr(w, 'source', None))
         dirty = editor.document().isModified() if editor is not None else getattr(w, 'dirty', False)
         path = getattr(w, 'path', None)
-        imported = next((getattr(w, key, None) for key in ('imported_docx','imported_xlsx','imported_pptx','imported_image') if getattr(w,key,None)), None)
+        imported = next((getattr(w, key, None) for key in ('imported_pdf','imported_docx','imported_xlsx','imported_pptx','imported_image') if getattr(w,key,None)), None)
         state = dict(tool=tool, native=True, name=Path(path or imported).name if path or imported else 'Untitled',
                      saved=bool(path), imported=bool(imported and not path),
                      dirty=dirty, status=self.message or w.statusBar().currentMessage(),

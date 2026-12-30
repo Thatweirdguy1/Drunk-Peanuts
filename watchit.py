@@ -61,8 +61,11 @@ def subtitle_preferences(settings):
 
 def create_playback_engine(settings=None):
     vlc = vlc_runtime()
-    options = ["--no-video-title-show", "--quiet"]
-    preferences=subtitle_preferences(settings or QSettings())
+    options = ["--ignore-config", "--no-video-title-show", "--quiet"]
+    settings = settings or QSettings()
+    if sys.platform == "win32" and not settings.value('play/hardware_decode', False, type=bool):
+        options.append("--avcodec-hw=none")
+    preferences=subtitle_preferences(settings)
     options.extend(f'--{name}={value}' for name,value in preferences.items())
     root = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "vlc_runtime"
     if sys.platform == "win32" and getattr(sys, "frozen", False) and (root / "plugins/plugins.dat").is_file():
@@ -151,6 +154,10 @@ class WatchIT(QMainWindow):
         self.active_path = None
         self.external_subtitle = None
         self.repeat_range = None
+        self.seek_target = None
+        self.seek_timer = QTimer(self)
+        self.seek_timer.setSingleShot(True)
+        self.seek_timer.timeout.connect(self._commit_seek)
         self.sleep_deadline = 0
         self.thumbnail_process = QProcess(self)
         self.thumbnail_folder = tempfile.TemporaryDirectory(prefix='dp-play-')
@@ -438,6 +445,12 @@ class WatchIT(QMainWindow):
         form = QFormLayout()
         self.shuffle = QCheckBox('Shuffle next track')
         form.addRow('Queue', self.shuffle)
+        if sys.platform == "win32":
+            hardware = QCheckBox('Use GPU decoding for newly opened videos')
+            hardware.setChecked(self.media_settings.value('play/hardware_decode', False, type=bool))
+            hardware.setToolTip('Leave this off if videos freeze or seeking hangs.')
+            hardware.toggled.connect(lambda enabled: self.media_settings.setValue('play/hardware_decode', enabled))
+            form.addRow('Video decoding', hardware)
         title = QLabel('Navigation & playback')
         title.setObjectName('title'); form.addRow(title)
         grid = QGridLayout()
@@ -812,20 +825,24 @@ class WatchIT(QMainWindow):
             self.statusBar().showMessage(f"File is no longer available: {path.name}")
             return
         self._remember()
+        self._cancel_seek()
         self.index = index
         self.active_path = path
         self.external_subtitle = None
         self.repeat_range = None
         preferences = self._media_preferences(path)
         if 'speed' in preferences:
-            index = self.speed.findData(preferences.pop('speed'))
-            if index >= 0: self.speed.setCurrentIndex(index)
+            speed_index = self.speed.findData(preferences.pop('speed'))
+            if speed_index >= 0: self.speed.setCurrentIndex(speed_index)
         if 'aspect' in preferences: self.aspect.setCurrentIndex(preferences.pop('aspect'))
         if 'audio_delay' in preferences: self.audio_sync.setValue(preferences.pop('audio_delay'))
         if 'subtitle_delay' in preferences: self.subtitle_sync.setValue(preferences.pop('subtitle_delay'))
         self.pending_resume = preferences or None
         self.player.stop()
         media = self.instance.media_new_path(str(path))
+        if sys.platform == "win32":
+            mode = 'any' if self.media_settings.value('play/hardware_decode', False, type=bool) else 'none'
+            media.add_option(':avcodec-hw=' + mode)
         rotation = self.media_settings.value('play/rotation','0')
         if rotation != '0':
             media.add_option(':video-filter=transform'); media.add_option(':transform-type='+rotation)
@@ -861,6 +878,7 @@ class WatchIT(QMainWindow):
         if self.player is None:
             return
         self._remember()
+        self._cancel_seek()
         self.player.stop()
         self.seek.setValue(0)
         self.time_label.setText("00:00:00 / 00:00:00")
@@ -1040,15 +1058,37 @@ class WatchIT(QMainWindow):
             self._show_controls(False)
 
     def _skip(self, delta):
-        if self.player is not None and self.index >= 0 and self.player.is_seekable():
-            target = max(0, self.player.get_time() + delta)
-            duration = self.player.get_length()
-            self.player.set_time(min(target, duration) if duration > 0 else target)
+        if self.player is None or self.index < 0:
+            return
+        current = self.seek_target
+        if current is None:
+            current = self.player.get_time()
+        if current >= 0:
+            self._queue_seek(current + delta)
 
     def _seek(self):
-        if self.player.is_seekable():
-            self.player.set_position(self.seek.value() / 1000)
+        if self.player is not None and self.index >= 0:
+            duration = self.player.get_length()
+            if duration > 0:
+                self._queue_seek(round(duration * self.seek.value() / 1000))
         self.seeking = False
+
+    def _queue_seek(self, target):
+        duration = self.player.get_length()
+        if duration > 0 and self.player.get_state() in (self.vlc.State.Playing, self.vlc.State.Paused) and self.player.is_seekable():
+            self.seek_target = max(0, min(duration - 1, target))
+            if not self.seek_timer.isActive():
+                self.seek_timer.start(90)
+
+    def _cancel_seek(self):
+        self.seek_timer.stop()
+        self.seek_target = None
+
+    def _commit_seek(self):
+        target, self.seek_target = self.seek_target, None
+        if (target is not None and self.player is not None and self.index >= 0 and
+                self.player.get_state() in (self.vlc.State.Playing, self.vlc.State.Paused) and self.player.is_seekable()):
+            self.player.set_time(target)
 
     def _tracks(self):
         # Reapply after output creation; VLC can reset an early volume request.
@@ -1166,6 +1206,7 @@ class WatchIT(QMainWindow):
         self.options_scroll.hide()
         self.options_toggle.setChecked(False)
         self.timer.stop()
+        self._cancel_seek()
         if self.thumbnail_process.state() != QProcess.NotRunning:
             self.thumbnail_process.kill(); self.thumbnail_process.waitForFinished(1000)
         if self.player is not None:

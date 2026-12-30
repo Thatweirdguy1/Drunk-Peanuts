@@ -1,3 +1,11 @@
+# 0.38.0 — Pages review, Explorer and Play reliability
+
+- Edit in a live paginated view and jump to a page from the command palette.
+- Add anchored Word comments, jump to their anchors, and remove comments. Review tracked formatting and whole-paragraph insertions and deletions in DOCX.
+- Open PDFs in Pages from Explorer. Supported Office formats also have direct **Open in Drunk Peanuts** workspace commands in the classic context menu.
+- Play uses software decoding by default on Windows and combines rapid seek requests. GPU decoding remains available in Playback options.
+- Microsoft Word opened and resaved a sample with an anchored comment and formatting and paragraph revisions. Accept and reject produced the expected document. Source Play checks confirmed repeated 10-second seeks in synthetic H.264 MP4 and HEVC MKV clips.
+
 # 0.37.0 — Pages Word interoperability
 
 - Apply existing Word paragraph styles or create a named style based on one already in the file.

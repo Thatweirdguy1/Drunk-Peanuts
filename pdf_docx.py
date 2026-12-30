@@ -52,17 +52,21 @@ def _anchor(inline,x,y,identifier):
     inline.getparent().replace(inline,anchor)
 
 
-def editable_docx(source,target):
+def editable_docx(source,target, *, flow=False):
     document=Document();text_count=0
     with pdfium.PdfDocument(str(source)) as pdf:
         for index in range(len(pdf)):
             page=pdf[index]
             try:
                 if page.get_rotation()!=0:raise ValueError('Editable reconstruction currently requires unrotated PDF pages. Rotate the PDF first or choose Preserve pages.')
-                width,height=page.get_size();section=document.sections[0] if index==0 else document.add_section(WD_SECTION_START.NEW_PAGE)
-                section.page_width=Pt(width);section.page_height=Pt(height)
-                section.left_margin=section.right_margin=section.top_margin=section.bottom_margin=Pt(0)
+                width,height=page.get_size()
+                if index == 0 or not flow:
+                    section=document.sections[0] if index==0 else document.add_section(WD_SECTION_START.NEW_PAGE)
+                    section.page_width=Pt(width);section.page_height=Pt(height)
+                    section.left_margin=section.right_margin=section.top_margin=section.bottom_margin=Pt(0)
                 images=document.add_paragraph();images.paragraph_format.space_before=images.paragraph_format.space_after=Pt(0);images.paragraph_format.line_spacing=Pt(1)
+                if flow and index:
+                    images.paragraph_format.page_break_before=True
                 for obj in page.get_objects():
                     if obj.type!=raw.FPDF_PAGEOBJ_IMAGE:continue
                     left,bottom,right,top=obj.get_bounds();w,h=right-left,top-bottom
@@ -72,7 +76,8 @@ def editable_docx(source,target):
                         blob=io.BytesIO()
                         with bitmap.to_pil() as image:image.save(blob,format='PNG')
                         blob.seek(0)
-                        picture=images.add_run().add_picture(blob,width=Pt(w),height=Pt(h));_anchor(picture._inline,max(0,left),max(0,height-top),picture._inline.docPr.id)
+                        picture=images.add_run().add_picture(blob,width=Pt(w),height=Pt(h))
+                        if not flow:_anchor(picture._inline,max(0,left),max(0,height-top),picture._inline.docPr.id)
                     finally:
                         # The PIL view is closed and PNG bytes own their storage before freeing PDFium's buffer.
                         bitmap.warn_on_close=False

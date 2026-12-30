@@ -6,6 +6,7 @@ import csv
 import re
 import shutil
 import sqlite3
+from tempfile import TemporaryDirectory
 from contextlib import closing, contextmanager
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from office_formulas import calculate_cell
 
 
 from office_base import Workspace, button, pick_open, pick_save
+from office_pages_view import PagesEditor
 
 
 class Pages(Workspace):
@@ -36,8 +38,10 @@ class Pages(Workspace):
     def __init__(self):
         super().__init__("Pages")
         self.imported_docx = None
+        self.imported_pdf = None
+        self._pdf_import = None
         self.original_paragraphs = []
-        self.editor = QTextEdit()
+        self.editor = PagesEditor()
         self.editor.setAcceptRichText(True)
         self.editor.setPlaceholderText("Start writing…")
         self.editor.setObjectName("paper")
@@ -98,6 +102,7 @@ class Pages(Workspace):
         self.editor.currentCharFormatChanged.connect(self._format_state)
         self.editor.cursorPositionChanged.connect(self._format_state)
         self.editor.textChanged.connect(self._count)
+        self.editor.cursorPositionChanged.connect(self._count)
         self._count()
         from office_documents import setup_pages
         setup_pages(self)
@@ -116,6 +121,7 @@ class Pages(Workspace):
         self.section_styles.clear()
         self.new_word_styles.clear()
         self.track_author = ''
+        self.tracked_formats = []
         self.track_button.setText('Track Changes…')
 
     @Slot(str)
@@ -143,7 +149,31 @@ class Pages(Workspace):
                 self.font_size.setValue(round(size))
 
     def _count(self):
-        self.statusBar().showMessage(f"{len(self.editor.toPlainText().split())} words")
+        words = f"{len(self.editor.toPlainText().split())} words"
+        if self.editor.paper is not None:
+            words += f" · Page {self.editor.selection_page()} of {self.editor.document().pageCount()}"
+        self.statusBar().showMessage(words)
+
+    def toggle_pagination(self):
+        if self.editor.paper is not None:
+            self.editor.set_pagination(None)
+            self._count()
+            return
+        from office_pages_native import document_for
+        section = document_for(self).sections[0]
+        geometry = (section.page_width.pt if section.page_width else 612,
+                    section.page_height.pt if section.page_height else 792,
+                    section.left_margin.pt if section.left_margin else 72)
+        self.editor.set_pagination(geometry)
+        self._count()
+
+    def go_to_page(self):
+        if self.editor.paper is None:
+            self.toggle_pagination()
+        number, ok = QInputDialog.getInt(self, 'Go to page', 'Page', self.editor.selection_page(),
+                                         1, max(1, self.editor.document().pageCount()))
+        if ok:
+            self.editor.go_to_page(number)
 
     def bullets(self):
         self.editor.textCursor().createList(QTextListFormat.ListDisc)
@@ -153,8 +183,11 @@ class Pages(Workspace):
             return
         self.path = None
         self.imported_docx = None
+        self.imported_pdf = None
+        self._pdf_import = None
         self.original_paragraphs = []
         self._reset_native_pages()
+        self.editor.set_pagination(None)
         self.editor.clear()
         self.page_settings=None
         self.header_footer=None;self.header_footer_changed=False;self.original_body_html=None
@@ -174,19 +207,37 @@ class Pages(Workspace):
         event.accept() if self._can_close() else event.ignore()
 
     def open(self, path=None):
-        path = path or pick_open(self, "Open document", "Documents (*.docx *.html *.htm *.txt)")
+        path = path or pick_open(self, "Open document", "Documents (*.docx *.pdf *.html *.htm *.txt)")
         if not path or not self._can_close():
             return
         def read():
+            imported_path = path
+            pdf_import = None
+            image_only = False
+            if path.suffix.lower() == '.pdf':
+                from pdf_docx import editable_docx
+                pdf_import = TemporaryDirectory(prefix='drunk-peanuts-pages-pdf-')
+                imported_path = Path(pdf_import.name) / (path.stem + '.docx')
+                try:
+                    try:
+                        editable_docx(path, imported_path, flow=True)
+                    except ValueError:
+                        from converter import _pdf_to_docx_visual
+                        _pdf_to_docx_visual(path, imported_path)
+                        image_only = True
+                except Exception:
+                    pdf_import.cleanup()
+                    raise
+            doc = Document(imported_path) if imported_path.suffix.lower() == '.docx' else None
             self._reset_native_pages()
+            self.editor.set_pagination(None)
             self.page_settings=None
             self.header_footer=None
             self.header_footer_changed=False
             self.header_preview.hide();self.footer_preview.hide()
             from office_productivity import load_properties
             load_properties(self)
-            if path.suffix.lower() == ".docx":
-                doc = Document(path)
+            if doc is not None:
                 load_properties(self,doc)
                 self.original_paragraphs = [p.text for p in doc.paragraphs]
                 from office_documents import docx_html
@@ -197,7 +248,7 @@ class Pages(Workspace):
                 load_headers(self,doc)
                 self.rich_changed=False
                 self.docx_loaded_rich=True
-                self.imported_docx = path
+                self.imported_docx = imported_path
             elif path.suffix.lower() in {".html", ".htm"}:
                 self.editor.setHtml(path.read_text(encoding="utf-8"))
                 self.imported_docx = None
@@ -205,9 +256,13 @@ class Pages(Workspace):
                 self.editor.setPlainText(path.read_text(encoding="utf-8"))
                 self.imported_docx = None
             # Imported DOCX may contain structures this editor cannot retain.
-            self.path = None if path.suffix.lower() == ".docx" else path
+            self.path = None if doc is not None else path
+            self.imported_pdf = path if pdf_import is not None else None
+            self._pdf_import = pdf_import
             self.editor.document().setModified(False)
             self.original_body_html=self.editor.toHtml()
+            if image_only:
+                self.statusBar().showMessage('PDF imported as page images. Use Convert → OCR for editable text.')
         self.report(read)
 
     def save(self):
@@ -230,6 +285,8 @@ class Pages(Workspace):
             if path.resolve()==self.imported_docx.resolve() and self.path is None:raise ValueError('Save an imported Word document to a new file')
             if path.resolve()!=self.imported_docx.resolve():shutil.copyfile(self.imported_docx,path)
             self.path=self.imported_docx=path
+            self._pdf_import = None
+            self.imported_pdf = None
             return
         if self.imported_docx and self.docx_loaded_rich and self.editor.document().isModified():self.rich_changed=True
         if path.suffix.lower() == ".docx" and self.rich_changed:
@@ -287,6 +344,9 @@ class Pages(Workspace):
         else:
             raise ValueError("Choose DOCX, HTML, or TXT")
         self.path = path
+        if path.suffix.lower() == '.docx':
+            self._pdf_import = None
+            self.imported_pdf = None
         self.editor.document().setModified(False)
 
     def export_pdf(self):

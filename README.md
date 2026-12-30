@@ -10,6 +10,16 @@ A free, local desktop converter and creative suite for Windows and macOS. Conver
 
 [Download](#download) · [Workspaces](#creative-workspaces) · [Play](#play) · [Writer](#writers-drafts) · [Privacy](#privacy-and-security)
 
+## Pages, Windows Explorer and Play · 0.38
+
+Pages adds editable pagination, anchored Word comments, and native formatting and whole-paragraph revisions. Windows Explorer can open PDFs in Pages and offers direct workspace commands under **Show more options**. Play uses software decoding by default on Windows and combines rapid seek requests.
+
+| Editable pages | Word comments | Revision review |
+| --- | --- | --- |
+| ![Editable Pages canvas with a live break](docs/pages-pagination-038.png) | ![Anchored Word comments](docs/pages-comments-038.png) | ![Formatting and paragraph revision review](docs/pages-revisions-038.png) |
+
+[Usage and verification](docs/PAGES_038.md)
+
 ## Pages · 0.37
 
 Pages can apply and create named Word paragraph styles, set paper and margins per section, and save and review inline Word text revisions. [Pages workflow and Word compatibility checks](docs/PAGES_037.md)

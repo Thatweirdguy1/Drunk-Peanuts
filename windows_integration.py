@@ -5,7 +5,7 @@ import sys
 MEDIA_EXTENSIONS = ('.mp4', '.mkv', '.mov', '.avi', '.webm', '.mpeg', '.mpg', '.wmv', '.m4v', '.mp3', '.wav', '.flac', '.ogg', '.m4a', '.aac', '.aiff', '.wma')
 PLAYLIST_EXTENSIONS = ('.m3u', '.m3u8')
 WORKSPACE_EXTENSIONS = {
-    'Pages': ('.docx', '.txt', '.html', '.htm'),
+    'Pages': ('.docx', '.pdf', '.txt', '.html', '.htm'),
     'Tables': ('.xlsx', '.csv'),
     'Dazzle': ('.pptx', '.potx', '.ppsx', '.odp', '.ppt', '.dazzle'),
     'Sketch': ('.png', '.jpg', '.jpeg', '.bmp'),
@@ -78,6 +78,12 @@ def registration_values(executable):
                 (application + '\\SupportedTypes', extension, ''),
                 (capabilities + '\\FileAssociations', extension, progid),
             ])
+            if workspace != 'Play':
+                verb = classes + f'SystemFileAssociations\\{extension}\\shell\\DrunkPeanuts.Open.{workspace}'
+                values.extend([(verb, '', f'Open in Drunk Peanuts {workspace}'),
+                               (verb, 'Icon', f'"{launcher}",0'),
+                               (verb, 'MultiSelectModel', 'Single'),
+                               (verb + '\\command', '', f'"{launcher}" "%1"')])
     return values
 
 
@@ -119,6 +125,8 @@ def unregister(executable=None):
              'Software\\Classes\\Directory\\shell\\DrunkPeanuts.Play', 'Software\\Classes\\Directory\\shell\\DrunkPeanuts.Enqueue',
              'Software\\Classes\\FreeConvert.Media', 'Software\\Classes\\Applications\\LocalFileConverter.exe', 'Software\\FreeConvert', 'Software\\DrunkPeanuts', 'Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\LocalFileConverter.exe',
              *(f'Software\\Classes\\DrunkPeanuts.{w}' for w in WORKSPACE_EXTENSIONS),
+             *(f'Software\\Classes\\SystemFileAssociations\\{ext}\\shell\\DrunkPeanuts.Open.{w}'
+               for w, extensions in WORKSPACE_EXTENSIONS.items() if w != 'Play' for ext in extensions),
              *(f'Software\\Classes\\Applications\\{launcher_name(w)}' for w in WORKSPACE_EXTENSIONS))
     paths = set()
     for path, _, _ in values:

@@ -140,7 +140,7 @@ def write_rich_docx(pages,path):
         native_update(pages, doc) or pages.editor.toHtml()==getattr(pages,'original_body_html',None)))
     if original and not preserve_body:
         # Existing unsupported fields/objects must not disappear during rich editing.
-        bad=[el for el in doc.element.body.iter() if el.tag.rsplit('}',1)[-1] in {'fldChar','instrText','object','sdt','chart','oMath','commentRangeStart','footnoteReference','endnoteReference'}]
+        bad=[el for el in doc.element.body.iter() if el.tag.rsplit('}',1)[-1] in {'fldChar','instrText','object','sdt','chart','oMath','commentRangeStart','commentReference','footnoteReference','endnoteReference'}]
         if bad or revisions(doc) or len(doc.sections) > 1:
             raise ValueError('This Word file contains advanced structures that Pages cannot rebuild safely. The source remains intact.')
         for child in list(doc.element.body):
@@ -177,6 +177,8 @@ def write_rich_docx(pages,path):
     try:doc.save(temporary);temporary.replace(path)
     finally:temporary.unlink(missing_ok=True)
     pages.imported_docx=path;pages.path=path;pages.original_paragraphs=pages.editor.toPlainText().split('\n');pages.editor.document().setModified(False)
+    pages._pdf_import = None
+    pages.imported_pdf = None
     pages.original_body_html=pages.editor.toHtml()
     pages.header_footer_changed=False
     pages.pending_properties={}
@@ -265,7 +267,8 @@ def docx_html(doc):
         return '<'+tag+' style="'+css+'">'+content+'</'+tag+'>'
     result=[]
     for node in doc.element.body:
-        if node.tag==qn('w:p'):result.append(paragraph_html(Paragraph(node,doc)))
+        if node.tag==qn('w:p') and not node.xpath('./w:pPr/w:rPr/w:del'):
+            result.append(paragraph_html(Paragraph(node,doc)))
         elif node.tag==qn('w:tbl'):
             table=Table(node,doc);result.append('<table border="1" cellspacing="0" cellpadding="5">')
             for row in table.rows:result.append('<tr>'+''.join('<td>'+''.join(paragraph_html(p) for p in cell.paragraphs)+'</td>' for cell in row.cells)+'</tr>')
