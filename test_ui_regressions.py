@@ -246,7 +246,7 @@ class UsabilityTest(unittest.TestCase):
             media.write_bytes(b'fixture')
             window = Window()
             with patch.object(window, '_watchit') as launch:
-                window.watchit = MagicMock(player=None)
+                window.watchit = MagicMock(player=None, stop_worker=None)
                 window.open_arguments(['--play', str(media)])
                 launch.assert_called_once()
                 self.assertEqual(window.pending_media, [([media.resolve()], False)])
