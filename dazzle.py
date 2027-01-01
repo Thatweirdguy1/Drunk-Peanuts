@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 from lxml import etree
 from pptx import Presentation
+from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 from pptx.util import Inches, Pt
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE, MSO_SHAPE_TYPE
@@ -36,6 +37,79 @@ from PySide6.QtCore import QEvent
 EMU=12700
 NEW_SLIDE_COLORS=dict(background='#f5f3eb',title='#202b3d',body='#202b3d')
 NS={'p':'http://schemas.openxmlformats.org/presentationml/2006/main','a':'http://schemas.openxmlformats.org/drawingml/2006/main','r':'http://schemas.openxmlformats.org/officeDocument/2006/relationships'}
+_REL_ATTR_PREFIX='{'+NS['r']+'}'
+_SLIDE_REL_LABELS={
+    RT.CHART:'chart',
+    RT.VIDEO:'embedded video',
+    RT.AUDIO:'embedded audio',
+    RT.MEDIA:'embedded media',
+    RT.OLE_OBJECT:'embedded OLE object',
+    RT.PACKAGE:'embedded package',
+    RT.DIAGRAM_DATA:'SmartArt diagram data',
+    RT.DIAGRAM_LAYOUT:'SmartArt diagram layout',
+    RT.DIAGRAM_COLORS:'SmartArt diagram colors',
+    RT.DIAGRAM_QUICK_STYLE:'SmartArt diagram style',
+    'http://schemas.microsoft.com/office/2007/relationships/diagramDrawing':'SmartArt diagram drawing',
+    RT.COMMENTS:'comments',
+    RT.THEME_OVERRIDE:'theme override',
+    RT.TAGS:'tags/custom metadata',
+    RT.CUSTOM_XML:'custom XML',
+    RT.CUSTOM_PROPERTY:'custom property',
+    RT.SLIDE:'slide link',
+    RT.VML_DRAWING:'VML drawing',
+}
+_DIAGRAM_DRAWING = 'http://schemas.microsoft.com/office/2007/relationships/diagramDrawing'
+_SLIDE_CONTENT_RELS = {
+    RT.IMAGE, RT.CHART, RT.VIDEO, RT.AUDIO, RT.MEDIA,
+    RT.DIAGRAM_DATA, RT.DIAGRAM_LAYOUT, RT.DIAGRAM_COLORS,
+    RT.DIAGRAM_QUICK_STYLE, _DIAGRAM_DRAWING,
+}
+_SLIDE_INTERNAL_RELS = _SLIDE_CONTENT_RELS | {RT.SLIDE_LAYOUT, RT.NOTES_SLIDE}
+_SLIDE_EXTERNAL_RELS={RT.HYPERLINK}
+_NOTES_INTERNAL_RELS={RT.NOTES_MASTER,RT.SLIDE,RT.IMAGE}
+_NOTES_EXTERNAL_RELS={RT.HYPERLINK}
+
+def _rel_label(rel):
+    return _SLIDE_REL_LABELS.get(rel.reltype,rel.reltype.rsplit('/',1)[-1])
+
+def _validate_slide_rels(part,element,scope,allowed_internal,allowed_external,xml_internal,xml_external):
+    for rel in part.rels.values():
+        if rel.is_external:
+            if rel.reltype not in allowed_external:
+                raise ValueError(f'Cannot duplicate slide safely: {scope} contains an unsupported external relationship ({_rel_label(rel)}).')
+        elif rel.reltype not in allowed_internal:
+            raise ValueError(f'Cannot duplicate slide safely: {scope} contains an unsupported relationship ({_rel_label(rel)}).')
+    for node in element.iter():
+        for key,value in node.attrib.items():
+            if not key.startswith(_REL_ATTR_PREFIX):continue
+            rel=part.rels.get(value)
+            if rel is None:
+                raise ValueError(f'Cannot duplicate slide safely: {scope} references missing relationship {value!r}.')
+            if rel.is_external:
+                if rel.reltype not in xml_external:
+                    raise ValueError(f'Cannot duplicate slide safely: {scope} references unsupported external relationship ({_rel_label(rel)}).')
+            elif rel.reltype not in xml_internal:
+                raise ValueError(f'Cannot duplicate slide safely: {scope} references unsupported relationship ({_rel_label(rel)}).')
+
+def _remap_slide_part_element(source_part,source_element,target_part,copy_reltypes,structural_reltypes=()):
+    rid_map={}
+    for rel in source_part.rels.values():
+        if rel.reltype in structural_reltypes:
+            match=next((r.rId for r in target_part.rels.values() if not r.is_external and r.reltype==rel.reltype),None)
+            if match is None:
+                raise ValueError(f'Cannot duplicate slide safely: target part is missing required relationship ({_rel_label(rel)}).')
+            rid_map[rel.rId]=match
+        elif rel.reltype in copy_reltypes:
+            target=rel.target_ref if rel.is_external else rel.target_part
+            rid_map[rel.rId]=target_part.relate_to(target,rel.reltype,rel.is_external)
+    cloned=copy.deepcopy(source_element)
+    for node in cloned.iter():
+        for key,value in list(node.attrib.items()):
+            if key.startswith(_REL_ATTR_PREFIX):
+                if value not in rid_map:
+                    raise ValueError(f'Cannot duplicate slide safely: could not remap relationship {value!r}.')
+                node.set(key,rid_map[value])
+    return cloned
 FC='urn:freeconvert:slide-animation:1'
 CHARTS={'Column':XL_CHART_TYPE.COLUMN_CLUSTERED,'Bar':XL_CHART_TYPE.BAR_CLUSTERED,'Line':XL_CHART_TYPE.LINE,'Pie':XL_CHART_TYPE.PIE,'Scatter':XL_CHART_TYPE.XY_SCATTER,'Stacked column':XL_CHART_TYPE.COLUMN_STACKED,'Stacked bar':XL_CHART_TYPE.BAR_STACKED,'Area':XL_CHART_TYPE.AREA,'Stacked area':XL_CHART_TYPE.AREA_STACKED,'Doughnut':XL_CHART_TYPE.DOUGHNUT,'Column + line':XL_CHART_TYPE.COLUMN_CLUSTERED}
 
@@ -610,6 +684,41 @@ class Dazzle(Workspace):
         def remove():
             sid=self.deck.slides._sldIdLst[self.index];self.deck.part.drop_rel(sid.rId);self.deck.slides._sldIdLst.remove(sid);self.index=min(self.index,len(self.deck.slides)-1)
         self.change(remove)
+    def duplicate_slide(self):
+        source_index=self.index
+        source=self.deck.slides[source_index]
+        _validate_slide_rels(source.part,source._element,'slide',_SLIDE_INTERNAL_RELS,_SLIDE_EXTERNAL_RELS,_SLIDE_CONTENT_RELS,{RT.HYPERLINK})
+        layout_rels=[r for r in source.part.rels.values() if not r.is_external and r.reltype==RT.SLIDE_LAYOUT]
+        notes_rels=[r for r in source.part.rels.values() if not r.is_external and r.reltype==RT.NOTES_SLIDE]
+        if len(layout_rels)!=1:
+            raise ValueError('Cannot duplicate slide safely: slide must have exactly one slide layout relationship.')
+        if len(notes_rels)>1:
+            raise ValueError('Cannot duplicate slide safely: slide has multiple notes slide relationships.')
+        source_notes=source.notes_slide if source.has_notes_slide else None
+        if source_notes is not None:
+            _validate_slide_rels(source_notes.part,source_notes._element,'notes slide',_NOTES_INTERNAL_RELS,_NOTES_EXTERNAL_RELS,_NOTES_INTERNAL_RELS,{RT.HYPERLINK})
+        def duplicate():
+            current=self.deck.slides[source_index]
+            rId,target=self.deck.slides.part.add_slide(current.slide_layout)
+            from office_editing import presentation_copier
+            cloned=presentation_copier(current.part,target.part)(current._element)
+            target.part._element=cloned;target._element=cloned
+            target.part.__dict__.pop('slide',None)
+            target=target.part.slide
+            if current.has_notes_slide:
+                notes_src=current.notes_slide
+                notes_dst=target.notes_slide
+                cloned_notes=_remap_slide_part_element(notes_src.part,notes_src._element,notes_dst.part,{RT.IMAGE,RT.HYPERLINK},(RT.NOTES_MASTER,RT.SLIDE))
+                notes_dst.part._element=cloned_notes;notes_dst._element=cloned_notes
+                notes_dst.part.__dict__.pop('notes_slide',None)
+                target.part.__dict__.pop('notes_slide',None)
+            ids=self.deck.slides._sldIdLst
+            sld_id=ids.add_sldId(rId)
+            ids.remove(sld_id)
+            target_index=source_index+1
+            ids.insert(target_index,sld_id)
+            self.index=target_index
+        self.change(duplicate)
     def move_slide(self,direction):
         target=self.index+direction
         if not 0<=target<len(self.deck.slides):return

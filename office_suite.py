@@ -6,12 +6,14 @@ import csv
 import re
 import shutil
 import sqlite3
+import tempfile
 from tempfile import TemporaryDirectory
 from contextlib import closing, contextmanager
 from pathlib import Path
 
 from docx import Document
 from openpyxl import Workbook, load_workbook
+from openpyxl.utils import get_column_letter
 from pptx import Presentation
 from native_office import advanced_content, csv_delimiter
 from office_surgery import edit_xlsx_cells, replace_runs, replace_text_frame
@@ -20,7 +22,8 @@ from PySide6.QtGui import QAction, QColor, QFont, QFontDatabase, QImage, QPainte
 from PySide6.QtPrintSupport import QPrinter
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QColorDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
     QListWidget, QMainWindow, QMessageBox, QPushButton, QSplitter, QTableWidget,
-    QTableWidgetItem, QTextEdit, QToolBar, QVBoxLayout, QWidget, QComboBox, QSpinBox, QLineEdit, QFrame)
+    QTableWidgetItem, QTextEdit, QToolBar, QVBoxLayout, QWidget, QComboBox, QSpinBox, QLineEdit, QFrame,
+    QDialog, QDialogButtonBox, QCheckBox, QPlainTextEdit)
 from ui import action as icon_action, editor_theme, refresh_icons
 from office_templates import SLIDE_COLORS, style_slide
 
@@ -30,6 +33,10 @@ from office_formulas import calculate_cell
 
 from office_base import Workspace, button, pick_open, pick_save
 from office_pages_view import PagesEditor
+from table_validation import (
+    inline_values, list_rule_for_cell, load_validation_rules, normalize_range,
+    parse_list_values, patch_validation, remove_rule, set_rule, validate_cell_value,
+)
 
 
 class Pages(Workspace):
@@ -393,6 +400,9 @@ class Tables(Workspace):
         self.original_rows = []
         self.csv_delimiter = ","
         self.csv_encoding = "utf-8-sig"
+        self.validation_rules = []
+        self.pending_validation_edits = []
+        self._last_cell_values = {}
         self.grid = QTableWidget(100, 26)
         self.grid.setHorizontalHeaderLabels([chr(65 + i) for i in range(26)])
         self.grid.setAlternatingRowColors(True)
@@ -420,12 +430,21 @@ class Tables(Workspace):
         self.setCentralWidget(area)
         self.grid.currentCellChanged.connect(self._show_formula)
         self.grid.itemChanged.connect(self._show_formula)
-        self.grid.itemChanged.connect(lambda _: setattr(self, "dirty", True))
+        self.grid.itemChanged.connect(self._cell_changed)
         for label, method in [("New", self.new), ("Open", self.open), ("Save", self.save), ("Save as", self.save_as),
                               ("Add row", self.add_row),
                               ("Add column", self.add_column),
                               ("Calculate selected", self.calculate_selected)]:
             button(self.toolbar, label, method)
+        for label, method in [
+            ("Set dropdown list", self.set_dropdown_list),
+            ("Remove dropdown list", self.remove_dropdown_list),
+            ("Choose value", self.choose_value),
+        ]:
+            control = QPushButton(label)
+            control.setAccessibleName(label)
+            control.clicked.connect(method)
+            self.toolbar.addWidget(control)
         self.statusBar().showMessage("CSV and XLSX · formulas: arithmetic, SUM, AVERAGE, MIN, MAX, COUNT")
         self.grid.setCurrentCell(0, 0)
         from office_spreadsheets import setup_tables
@@ -436,6 +455,114 @@ class Tables(Workspace):
         setup_print_tools(self)
         from office_formulas import setup_formulas
         setup_formulas(self)
+
+    def _cell_reference(self, row, column):
+        return f"{get_column_letter(column + 1)}{row + 1}"
+
+    def _cell_changed(self, item):
+        row, column = item.row(), item.column()
+        reference = self._cell_reference(row, column)
+        previous = self._last_cell_values.get((row, column), "")
+        accepted, explanation = validate_cell_value(self.validation_rules, reference, item.text())
+        if not accepted:
+            with QSignalBlocker(self.grid):
+                item.setText(previous)
+            self._show_formula()
+            self.statusBar().showMessage(f"{reference}: {explanation}", 8000)
+            return
+        self._last_cell_values[(row, column)] = item.text()
+        self.dirty = True
+
+    def _selected_validation_target(self):
+        ranges = self.grid.selectedRanges()
+        if len(ranges) > 1:
+            raise ValueError("Select one rectangular range or a single cell.")
+        if ranges:
+            area = ranges[0]
+            start = f"{get_column_letter(area.leftColumn() + 1)}{area.topRow() + 1}"
+            end = f"{get_column_letter(area.rightColumn() + 1)}{area.bottomRow() + 1}"
+            return start if start == end else f"{start}:{end}"
+        return self._cell_reference(max(0, self.grid.currentRow()), max(0, self.grid.currentColumn()))
+
+    def _apply_dropdown_list(self, target, text, allow_blank):
+        values = parse_list_values(text)
+        target = normalize_range(target)
+        updated = set_rule(self.validation_rules, target, values, allow_blank)
+        self.validation_rules = updated
+        self.pending_validation_edits.append(
+            {"action": "set", "target": target, "values": values, "allow_blank": allow_blank}
+        )
+        self.dirty = True
+        self.statusBar().showMessage(f"Dropdown list set for {target}.")
+
+    def set_dropdown_list(self):
+        try:
+            target = self._selected_validation_target()
+        except ValueError as error:
+            QMessageBox.warning(self, "Dropdown list", str(error))
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Set dropdown list")
+        layout = QVBoxLayout(dialog)
+        target_label = QLabel(f"Target range: {target}")
+        target_label.setAccessibleName("Current target range")
+        layout.addWidget(target_label)
+        values = QPlainTextEdit()
+        values.setAccessibleName("Dropdown list values, one per line")
+        values.setPlaceholderText("Enter one value per line")
+        layout.addWidget(values)
+        allow_blank = QCheckBox("Allow blank")
+        allow_blank.setAccessibleName("Allow blank values")
+        layout.addWidget(allow_blank)
+        explanation = QLabel(
+            "Enter one non-empty value per line. Values cannot contain commas or double quotes, "
+            "and the complete Excel inline list must be 255 characters or fewer."
+        )
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        try:
+            self._apply_dropdown_list(target, values.toPlainText(), allow_blank.isChecked())
+        except ValueError as error:
+            QMessageBox.warning(self, "Invalid dropdown list", str(error))
+
+    def remove_dropdown_list(self):
+        try:
+            target = normalize_range(self._selected_validation_target())
+            updated = remove_rule(self.validation_rules, target)
+        except ValueError as error:
+            QMessageBox.warning(self, "Remove dropdown list", str(error))
+            return
+        self.validation_rules = updated
+        self.pending_validation_edits.append({"action": "remove", "target": target})
+        self.dirty = True
+        self.statusBar().showMessage(f"Dropdown list removed from {target}.")
+
+    def choose_value(self):
+        row, column = self.grid.currentRow(), self.grid.currentColumn()
+        if row < 0 or column < 0:
+            return
+        reference = self._cell_reference(row, column)
+        rule = list_rule_for_cell(self.validation_rules, reference)
+        values = inline_values(rule.get("formula1")) if rule else None
+        if not values:
+            self.statusBar().showMessage(f"No supported dropdown list applies to {reference}.", 8000)
+            return
+        current = self.grid.item(row, column)
+        selected, accepted = QInputDialog.getItem(
+            self, f"Choose value for {reference}", "Allowed value:", values,
+            values.index(current.text()) if current and current.text() in values else 0, False,
+        )
+        if accepted:
+            if current:
+                current.setText(selected)
+            else:
+                self.grid.setItem(row, column, QTableWidgetItem(selected))
 
     def _show_formula(self, *_):
         row, column = self.grid.currentRow(), self.grid.currentColumn()
@@ -502,6 +629,9 @@ class Tables(Workspace):
         self.path = None
         self.imported_xlsx = None
         self.original_rows = []
+        self.validation_rules = []
+        self.pending_validation_edits = []
+        self._last_cell_values = {}
         self.dirty = False
 
     def open(self, path=None):
@@ -543,6 +673,14 @@ class Tables(Workspace):
         del blocker
         self.grid.setUpdatesEnabled(True)
         self.imported_xlsx = path if path.suffix.lower() == ".xlsx" else None
+        self.validation_rules = load_validation_rules(path) if self.imported_xlsx else []
+        self.pending_validation_edits = []
+        self._last_cell_values = {
+            (row, column): item.text()
+            for row in range(self.grid.rowCount())
+            for column in range(self.grid.columnCount())
+            if (item := self.grid.item(row, column)) is not None
+        }
         if path.suffix.lower() == ".csv":
             self.csv_delimiter = delimiter
         self.original_rows = [["" if value is None else str(value) for value in row] for row in rows]
@@ -596,34 +734,57 @@ class Tables(Workspace):
         if path.suffix.lower() == ".xlsx":
             if self.imported_xlsx and path.resolve() == self.imported_xlsx.resolve() and self.path is None:
                 raise ValueError("Save an imported workbook to a new file")
-            if self.imported_xlsx and rows == self.original_rows and not self.pending_styles and not self.pending_print_layout and not any(not obj.get("saved") for obj in self.inserted_objects):
+            if self.imported_xlsx and rows == self.original_rows and not self.pending_styles and not self.pending_print_layout and not self.pending_validation_edits and not any(not obj.get("saved") for obj in self.inserted_objects):
                 if path.resolve() != self.imported_xlsx.resolve():
                     shutil.copyfile(self.imported_xlsx, path)
                 self.imported_xlsx = path
                 self.path = path
                 self.dirty = False
                 return
-            if self.imported_xlsx:
-                edit_xlsx_cells(self.imported_xlsx, path, self.original_rows, rows)
-            else:
-                book = Workbook()
-                try:
-                    sheet = book.active
-                    for i, row in enumerate(rows):
-                        for j, value in enumerate(row):
-                            sheet.cell(i + 1, j + 1).value = (float(value) if value and value.replace(".", "", 1).replace("-", "", 1).isdigit() else value)
-                    book.save(path)
-                finally:
-                    book.close()
             from office_spreadsheets import save_objects
-            save_objects(self,path,rows)
             from office_cells import save_cell_formats
-            save_cell_formats(self,path)
             from office_print_layout import save_layout
-            save_layout(self,path)
+
+            # The serializers consume these pending edits before the file swap.
+            styles = self.pending_styles.copy()
+            print_layout = self.pending_print_layout
+            unsaved_objects = [obj for obj in self.inserted_objects if not obj.get("saved")]
+            with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".xlsx", delete=False) as stream:
+                staging = Path(stream.name)
+            try:
+                if self.imported_xlsx:
+                    edit_xlsx_cells(self.imported_xlsx, staging, self.original_rows, rows)
+                else:
+                    book = Workbook()
+                    try:
+                        sheet = book.active
+                        for row_index, row in enumerate(rows, 1):
+                            for column_index, value in enumerate(row, 1):
+                                numeric = value and value.replace(".", "", 1).replace("-", "", 1).isdigit()
+                                sheet.cell(row_index, column_index).value = float(value) if numeric else value
+                        book.save(staging)
+                    finally:
+                        book.close()
+                save_objects(self, staging, rows)
+                save_cell_formats(self, staging)
+                save_layout(self, staging)
+                for edit in self.pending_validation_edits:
+                    patch_validation(staging, edit["target"], edit["action"],
+                                     edit.get("values"), edit.get("allow_blank", False))
+                staging.replace(path)
+            except Exception:
+                self.pending_styles = styles
+                self.pending_print_layout = print_layout
+                for obj in unsaved_objects:
+                    obj["saved"] = False
+                staging.unlink(missing_ok=True)
+                raise
+            self.pending_validation_edits.clear()
             self.imported_xlsx = path
             self.original_rows = rows
         elif path.suffix.lower() == ".csv":
+            if self.validation_rules:
+                raise ValueError("Save as XLSX to retain dropdown-list validation rules.")
             if self.pending_print_layout:raise ValueError('Save as XLSX to retain worksheet print settings.')
             if self.pending_styles:raise ValueError('Save as XLSX to retain cell formatting.')
             if any(not obj.get("saved") for obj in self.inserted_objects):raise ValueError("Save as XLSX to retain inserted charts, images and media links.")

@@ -10,6 +10,12 @@ A free, local desktop converter and creative suite for Windows and macOS. Conver
 
 [Download](#download) · [Workspaces](#creative-workspaces) · [Play](#play) · [Writer](#writers-drafts) · [Privacy](#privacy-and-security)
 
+## Pages, Dazzle and Tables · 0.39
+
+- **Pages** tracks the caret across page breaks in long paragraphs. Use **Go to page** to jump to a page and continue editing.
+- **Dazzle** inserts **Duplicate slide** directly after the current slide and selects the copy. Unsupported slide relationships are flagged before the deck changes.
+- **Tables** provides **Set dropdown list**, **Choose value**, and **Remove dropdown list** for Excel-compatible inline lists. Save the workbook as XLSX to keep validation.
+
 ## Pages, Windows Explorer and Play · 0.38
 
 Pages adds editable pagination, anchored Word comments, and native formatting and whole-paragraph revisions. Windows Explorer can open PDFs in Pages and offers direct workspace commands under **Show more options**. Play uses software decoding by default on Windows and combines rapid seek requests.

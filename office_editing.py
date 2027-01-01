@@ -140,33 +140,7 @@ def presentation_copier(source,target):
 
 
 def duplicate_slide(editor):
-    def duplicate():
-        source=editor.deck.slides[editor.index];slide=editor.deck.slides.add_slide(source.slide_layout)
-        for placeholder in list(slide.shapes):placeholder._element.getparent().remove(placeholder._element)
-        copy_node=presentation_copier(source.part,slide.part)
-        for shape in source.shapes:
-            element=copy_node(shape.element)
-            slide.shapes._spTree.insert_element_before(element,'p:extLst')
-            target_shape=slide.shapes[-1]
-            target_shape.left=shape.left;target_shape.top=shape.top;target_shape.width=shape.width;target_shape.height=shape.height
-        for tag in ('p:bg','p:transition','p:timing','p:extLst'):
-            node=source._element.cSld.find(tag,source._element.nsmap) if tag=='p:bg' else source._element.find(tag,source._element.nsmap)
-            if node is not None:
-                if tag=='p:bg':slide._element.cSld.insert(0,copy_node(node))
-                else:slide._element.append(copy_node(node))
-        if source.has_notes_slide:
-            # Copy the native notes XML, remapping its relationships, so notes stay independent.
-            notes=source.notes_slide
-            target=slide.notes_slide
-            element=copy.deepcopy(notes._element)
-            for node in element.iter():
-                for key,value in list(node.attrib.items()):
-                    if key.startswith('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'):
-                        rel=notes.part.rels[value]
-                        node.set(key,target.part.relate_to(rel.target_ref if rel.is_external else rel.target_part,rel.reltype,rel.is_external))
-            target._element[:]=list(element)
-        editor.index=len(editor.deck.slides)-1
-    editor.change(duplicate);editor.refresh()
+    editor.duplicate_slide()
 
 
 def align_object(editor,edge):

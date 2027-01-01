@@ -1,3 +1,9 @@
+# 0.39.0 — Pages, Dazzle and Tables
+
+- Pages follows the caret across page breaks inside a long paragraph. Go to page moves the caret onto the target page when it can place it in text there.
+- Dazzle inserts a duplicate immediately after the active slide and selects it. The copy preserves supported shapes, editable charts, images, formatting, speaker notes and timing.
+- Tables creates and removes Excel-compatible dropdown lists on a cell or rectangular range. Use Choose value to select an allowed entry. Save as XLSX to retain the rules.
+
 # 0.38.6 — Windows decoder flush
 
 - Windows software decoding keeps reference frames out of VLC's display picture pool to prevent stalls when changing or stopping movies after seeking.
