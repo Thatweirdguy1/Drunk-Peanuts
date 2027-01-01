@@ -1,5 +1,5 @@
 """Live, editable page guides for the Pages text canvas."""
-from PySide6.QtCore import QRectF, QSizeF, Qt, QTimer
+from PySide6.QtCore import QPoint, QRectF, QSizeF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QTextEdit
 
@@ -72,14 +72,26 @@ class PagesEditor(QTextEdit):
             QTimer.singleShot(0, self._layout_pages)
 
     def selection_page(self):
-        if self.paper is None:
+        if self.paper is None or self.page_height <= 0:
             return 1
-        bounds = self.document().documentLayout().blockBoundingRect(self.textCursor().block())
-        return max(1, int(bounds.top() / self.page_height) + 1)
+        return self._cursor_page(self.textCursor())
+
+    def _cursor_page(self, cursor):
+        caret_y = self.cursorRect(cursor).center().y() + self.verticalScrollBar().value()
+        page = int(caret_y // self.page_height) + 1
+        return max(1, min(self.document().pageCount(), page))
 
     def go_to_page(self, number):
-        if self.paper is not None:
-            self.verticalScrollBar().setValue(round((number - 1) * self.page_height))
+        if self.paper is None or self.page_height <= 0:
+            return
+        number = max(1, min(self.document().pageCount(), number))
+        page_top = round((number - 1) * self.page_height)
+        scrollbar = self.verticalScrollBar()
+        scrollbar.setValue(page_top)
+        point = QPoint(round(self.page_margin), page_top - scrollbar.value() + round(self.page_margin))
+        cursor = self.cursorForPosition(point)
+        if self._cursor_page(cursor) == number:
+            self.setTextCursor(cursor)
 
     def paintEvent(self, event):
         super().paintEvent(event)

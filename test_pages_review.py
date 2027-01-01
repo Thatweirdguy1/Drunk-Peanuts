@@ -45,6 +45,29 @@ def create_review_fixture(folder):
 
 
 class PagesReviewTest(unittest.TestCase):
+    def test_page_indicator_follows_caret_in_a_wrapped_paragraph(self):
+        from office_pages_view import PagesEditor
+
+        app = QApplication.instance() or QApplication([])
+        editor = PagesEditor()
+        self.addCleanup(editor.close)
+        editor.resize(420, 320)
+        editor.show()
+        editor.set_pagination((360, 360, 30))
+        editor.setPlainText("A line of sample text. " * 220)
+        app.processEvents()
+
+        editor.moveCursor(QTextCursor.Start)
+        self.assertEqual(editor.selection_page(), 1)
+        editor.moveCursor(QTextCursor.End)
+        self.assertGreater(editor.document().pageCount(), 1)
+        self.assertEqual(editor.selection_page(), editor.document().pageCount())
+
+        editor.go_to_page(2)
+        self.assertEqual(editor.selection_page(), 2)
+        editor.go_to_page(1)
+        self.assertEqual(editor.selection_page(), 1)
+
     def test_live_pages_and_pdf_open_with(self):
         app = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as temp:
