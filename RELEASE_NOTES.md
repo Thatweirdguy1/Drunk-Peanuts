@@ -1,3 +1,7 @@
+# 0.39.1 — Tables desktop controls
+
+- Expose dropdown commands in the desktop Tables toolbar and command palette.
+
 # 0.39.0 — Pages, Dazzle and Tables
 
 - Pages follows the caret across page breaks inside a long paragraph. Go to page moves the caret onto the target page when it can place it in text there.

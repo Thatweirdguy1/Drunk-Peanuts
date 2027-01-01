@@ -73,6 +73,9 @@ export default function WorkspaceToolbar({
         ["Add row", Plus],
         ["Add column", Plus],
         ["Calculate selected", null],
+        ["Set dropdown list", null],
+        ["Choose value", null],
+        ["Remove dropdown list", null],
       ],
       dazzle: ({
         File: [["New", Plus], ["Open", null], ["Save as", null], ["PDF", null], ["Print slides / notes / handouts", null], ["Export slide images", Image]],

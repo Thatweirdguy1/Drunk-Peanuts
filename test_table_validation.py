@@ -30,6 +30,15 @@ class TableValidationTest(unittest.TestCase):
             widget.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
+    def test_dropdown_commands_are_workspace_actions(self):
+        from desktop_workspaces import WorkspaceBridge
+
+        window = Tables()
+        bridge = WorkspaceBridge(None, window, "tables", None, None)
+        bridge.timer.stop()
+        labels = {action.text() for action in bridge.actions}
+        self.assertTrue({"Set dropdown list", "Choose value", "Remove dropdown list"} <= labels)
+
     def test_inline_list_limits_and_safe_overlap(self):
         self.assertEqual(normalize_range("$a$1:$b$2"), "A1:B2")
         with self.assertRaisesRegex(ValueError, "non-empty"):

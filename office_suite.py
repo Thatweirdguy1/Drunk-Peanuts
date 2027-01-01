@@ -436,15 +436,10 @@ class Tables(Workspace):
                               ("Add column", self.add_column),
                               ("Calculate selected", self.calculate_selected)]:
             button(self.toolbar, label, method)
-        for label, method in [
-            ("Set dropdown list", self.set_dropdown_list),
-            ("Remove dropdown list", self.remove_dropdown_list),
-            ("Choose value", self.choose_value),
-        ]:
-            control = QPushButton(label)
-            control.setAccessibleName(label)
-            control.clicked.connect(method)
-            self.toolbar.addWidget(control)
+        from office_editing import command
+        command(self, "Data", "Set dropdown list", self.set_dropdown_list, "add")
+        command(self, "Data", "Choose value", self.choose_value, "pen")
+        command(self, "Data", "Remove dropdown list", self.remove_dropdown_list, "delete")
         self.statusBar().showMessage("CSV and XLSX · formulas: arithmetic, SUM, AVERAGE, MIN, MAX, COUNT")
         self.grid.setCurrentCell(0, 0)
         from office_spreadsheets import setup_tables
