@@ -15,6 +15,18 @@ from PySide6.QtCore import Qt, QSettings
 
 
 class WatchITTest(unittest.TestCase):
+    def test_windows_software_decoder_uses_separate_frame_buffers(self):
+        from watchit import create_playback_engine
+
+        settings = MagicMock()
+        settings.value.side_effect = lambda key, default, **kwargs: default
+        with patch("watchit.sys.platform", "win32"), patch("watchit.vlc_runtime") as runtime:
+            create_playback_engine(settings)
+
+        options = runtime.return_value.Instance.call_args.args
+        self.assertIn("--avcodec-hw=none", options)
+        self.assertIn("--no-avcodec-dr", options)
+
     def test_subtitle_preview_controls_persist_validated_preferences(self):
         from PySide6.QtWidgets import QDialog,QFontComboBox,QSlider,QLabel
         from watchit import subtitle_preferences

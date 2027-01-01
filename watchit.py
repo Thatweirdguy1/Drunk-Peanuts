@@ -64,7 +64,8 @@ def create_playback_engine(settings=None):
     options = ["--ignore-config", "--no-video-title-show", "--quiet"]
     settings = settings or QSettings()
     if sys.platform == "win32" and not settings.value('play/hardware_decode', False, type=bool):
-        options.append("--avcodec-hw=none")
+        # Keep decoder reference frames out of VLC's display picture pool.
+        options.extend(("--avcodec-hw=none", "--no-avcodec-dr"))
     preferences=subtitle_preferences(settings)
     options.extend(f'--{name}={value}' for name,value in preferences.items())
     root = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "vlc_runtime"
